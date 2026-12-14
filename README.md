@@ -32,11 +32,14 @@ portable_diff_analycer/
    - **Visual Markdown:** muestra el documento con formato (títulos, listas, tablas) y los cambios resaltados como control de cambios.
    - **Lado a lado / Unificado:** vista técnica tipo Git con líneas `+` en verde, `-` en rojo y resaltado por palabra.
    - Por defecto se muestran solo archivos `.md` / `.markdown`. Activa **"Incluir otros textos"** en la barra superior si quieres ver también `.txt`, `.csv`, `.json`, etc.
-4. **Comentar, responder y resolver hilos**
-   - Haz clic en **💬 Comentar bloque** (en Visual Markdown), en el botón **`+`** al pasar el ratón por una línea, o en **💬 Comentar archivo**.
+4. **Comentar, proponer cambios, responder y resolver hilos**
+   - **Selección inline (Visual Markdown):** subraya cualquier frase directamente sobre el documento para abrir el menú flotante (**💬 Comentar selección** o **✏️ Proponer cambio**).
+   - También puedes hacer clic en **💬 Comentar bloque** (en Visual Markdown), en el botón **`+`** al pasar el ratón por una línea, o en **💬 Comentar archivo**.
+   - Activa **✏️ Proponer cambio** dentro de cualquier comentario para redactar la redacción alternativa exacta y ver su comparativa palabra a palabra (los revisores pueden copiarla; `comparador.html` mantiene los documentos siempre en solo lectura).
    - Elige una categoría (`Sugerencia`, `Duda`, `Bloqueante`, `Aprobado`).
    - Puedes **↩ Responder** a cualquier comentario (incluso de otro compañero) y marcar hilos como **✓ Resuelto** / **↺ Reabrir** sin modificar los JSON de los demás.
-   - Si en una **Ronda 2** actualizas o rotas los documentos (`despues/` → `antes/` y nueva versión en `despues/`), el comparador **reubica y proyecta automáticamente** los comentarios de la ronda anterior a su nueva línea o sección.
+   - Si en una **Ronda 2** actualizas o rotas los documentos (`despues/` → `antes/` y nueva versión en `despues/`), el comparador **reubica y proyecta automáticamente** los comentarios de la ronda anterior a su nueva línea, cita o sección.
+   - Usa **🤖 Exportar para IA** (en el panel de comentarios o en el modal de resumen) para copiar o descargar todos los hilos pendientes con sus propuestas y respuestas en formato optimizado para asistentes IA.
    - Marca la casilla **Revisado** cuando termines cada archivo.
 5. **Guardar tu feedback y refresco automático**
    - Haz clic en **💾 Guardar feedback**.
@@ -64,6 +67,12 @@ Si quieres enviar los cambios a alguien para que ni siquiera tenga que seleccion
 2. Pulsa **📦 Exportar HTML**.
 3. Indica un título, una nota opcional y si deseas incluir los comentarios actuales.
 4. Comparte el archivo `informe_cambios_YYYY-MM-DD.html` descargado: el destinatario solo tendrá que hacer **doble clic** para ver todo al instante.
+
+---
+
+### Flujo con Asistente IA (operadores del repositorio)
+
+En [.github/skills/markdown-review-round/SKILL.md](.github/skills/markdown-review-round/SKILL.md) se documenta la skill y el script auxiliar en Python (`review_round_helper.py`, sin dependencias externas) para rotar rondas (`despues/` → `antes/` por defecto o `--dry-run` a `despues_2/`), aplicar sugerencias aprobadas y emitir `feedback/feedback_ai_assistant.json`. La carpeta `.github/` no se reparte a usuarios de negocio y `comparador.html` la ignora automáticamente.
 
 ---
 

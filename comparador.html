@@ -1096,6 +1096,88 @@
     justify-content: space-between;
     gap: 8px;
   }
+  .composer-suggestion-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    background: var(--surface);
+    border: 1px dashed var(--add-border);
+    border-radius: 6px;
+  }
+  .composer-suggestion-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .composer-suggestion-preview {
+    font-size: 12px;
+    padding: 6px 8px;
+    background: var(--bg);
+    border: 1px solid var(--border-soft);
+    border-radius: 4px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .comment-suggestion-box {
+    margin-top: 8px;
+    border: 1px solid var(--add-border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .suggestion-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--cat-approval-bg);
+    color: var(--cat-approval-fg);
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .suggestion-diff-body {
+    padding: 6px 8px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  mark.comment-quote-mark {
+    background: rgba(212, 167, 44, 0.28);
+    color: inherit;
+    border-bottom: 2px solid var(--mod-border);
+    border-radius: 2px;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+  mark.comment-quote-mark:hover {
+    background: rgba(212, 167, 44, 0.46);
+  }
+  mark.comment-quote-mark.is-resolved {
+    background: rgba(45, 164, 78, 0.14);
+    border-bottom-color: var(--add-border);
+  }
+  .selection-popover {
+    position: fixed;
+    z-index: 60;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow-md);
+  }
+  .selection-popover.hidden { display: none; }
 
   /* Right Comments Drawer */
   .drawer {
@@ -1327,7 +1409,7 @@
 
   @media print {
     .topbar, .auto-refresh-control, .sidebar, .drawer, .file-header button, .line-add-btn, .blk-comment-btn,
-    .comment-composer, .hunk-expand-btn, .snapshot-banner .btn, .toast-container {
+    .comment-composer, .hunk-expand-btn, .snapshot-banner .btn, .toast-container, .selection-popover {
       display: none !important;
     }
     #workspace-view, .main-body, .diff-main, .diff-scroll {
@@ -1536,6 +1618,7 @@
             <button id="btn-import-feedback" class="btn btn-sm" type="button">📥 Importar JSON (N)</button>
             <button id="btn-reload-feedback" class="btn btn-sm hidden" type="button">🔄 Recargar feedback/</button>
             <button id="btn-copy-md-summary" class="btn btn-sm" type="button">📋 Copiar resumen</button>
+            <button id="btn-open-ai-export" class="btn btn-sm btn-primary" type="button" title="Exportar hilos abiertos en formato optimizado para asistentes IA">🤖 Exportar para IA</button>
             <button id="btn-drawer-expand-comments" class="btn btn-sm" type="button">💬+ Expandir todos</button>
             <button id="btn-drawer-collapse-comments" class="btn btn-sm" type="button">💬- Contraer todos</button>
           </div>
@@ -1644,10 +1727,47 @@
         <button id="btn-summary-csv" class="btn btn-sm btn-success" type="button">📥 Exportar CSV (Excel)</button>
         <button id="btn-summary-copy-md" class="btn btn-sm" type="button">📋 Copiar acta Markdown</button>
         <button id="btn-summary-download-md" class="btn btn-sm" type="button">📄 Descargar acta (.md)</button>
+        <button id="btn-summary-ai-export" class="btn btn-sm btn-primary" type="button">🤖 Exportar para IA</button>
       </div>
       <button id="btn-close-summary-footer" class="btn btn-sm" type="button">Cerrar</button>
     </div>
   </div>
+</div>
+
+<!-- AI Revision Export Modal -->
+<div id="modal-ai-export" class="modal-backdrop hidden">
+  <div class="modal-card modal-card-wide">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+      <h3 style="margin:0;">🤖 Exportar paquete de revisión para IA</h3>
+      <button id="btn-close-ai-export" class="btn btn-sm btn-icon" type="button">✕</button>
+    </div>
+    <p style="font-size:12.5px;color:var(--text-muted);margin:8px 0 10px;">
+      Genera un resumen estructurado con anclas, cambios propuestos e hilos abiertos para que tu asistente IA aplique la siguiente ronda sin que <code>comparador.html</code> modifique tus archivos.
+    </p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+      <label class="toggle-label" style="color:var(--text);"><input id="chk-ai-only-open" type="checkbox" checked> Solo hilos pendientes</label>
+      <label class="toggle-label" style="color:var(--text);"><input id="chk-ai-include-approvals" type="checkbox"> Incluir aprobaciones</label>
+      <label class="toggle-label" style="color:var(--text);"><input id="chk-ai-include-protocol" type="checkbox" checked> Incluir protocolo de ronda para la IA</label>
+      <select id="sel-ai-format" style="margin-left:auto;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface);font-size:12px;">
+        <option value="markdown">Markdown (Prompt IA)</option>
+        <option value="json">JSON estructurado</option>
+      </select>
+    </div>
+    <textarea id="ai-export-preview" readonly rows="16" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-family:var(--font-mono);font-size:12px;resize:vertical;"></textarea>
+    <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="btn-ai-copy" class="btn btn-sm btn-primary" type="button">📋 Copiar para IA</button>
+        <button id="btn-ai-download" class="btn btn-sm btn-success" type="button">⬇ Descargar archivo</button>
+      </div>
+      <button id="btn-close-ai-export-footer" class="btn btn-sm" type="button">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Inline Selection Popover (Visual Markdown) -->
+<div id="selection-popover" class="selection-popover hidden" role="toolbar" aria-label="Acciones sobre texto seleccionado">
+  <button id="btn-sel-comment" class="btn btn-sm" type="button">💬 Comentar selección</button>
+  <button id="btn-sel-suggest" class="btn btn-sm btn-primary" type="button">✏️ Proponer cambio</button>
 </div>
 
 <div id="toast-container" class="toast-container"></div>
@@ -3064,7 +3184,7 @@
       var parts = norm.split('/');
       for (var i = 0; i < parts.length; i++) {
         var seg = parts[i].toLowerCase();
-        if (seg === '.git' || seg === 'node_modules' || seg === '.ds_store' || seg === 'thumbs.db' || seg === 'desktop.ini') {
+        if (seg === '.git' || seg === '.github' || seg === 'node_modules' || seg === '.ds_store' || seg === 'thumbs.db' || seg === 'desktop.ini') {
           return true;
         }
       }
@@ -3543,6 +3663,16 @@
         return state.author;
       }
 
+      function normalizeSuggestion(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        var proposed = String(raw.proposedText != null ? raw.proposedText : '');
+        if (!proposed.trim()) return null;
+        return {
+          originalText: String(raw.originalText != null ? raw.originalText : ''),
+          proposedText: proposed
+        };
+      }
+
       function addComment(data) {
         var now = new Date().toISOString();
         var isReply = !!data.parentId;
@@ -3557,6 +3687,7 @@
           blockIndex: typeof data.blockIndex === 'number' ? data.blockIndex : null,
           excerpt: String(data.excerpt || '').slice(0, 180),
           anchor: data.anchor || null,
+          suggestion: isReply ? null : normalizeSuggestion(data.suggestion),
           category: cat,
           author: String(data.author || state.author || 'Anónimo').trim() || 'Anónimo',
           text: String(data.text || '').trim(),
@@ -3620,6 +3751,9 @@
           if (state.comments[i].id === id) {
             if (typeof patch.text === 'string') state.comments[i].text = patch.text.trim();
             if (patch.category && CATEGORIES[patch.category]) state.comments[i].category = patch.category;
+            if (Object.prototype.hasOwnProperty.call(patch, 'suggestion')) {
+              state.comments[i].suggestion = state.comments[i].parentId ? null : normalizeSuggestion(patch.suggestion);
+            }
             state.comments[i].updatedAt = new Date().toISOString();
             state.dirty = true;
             state.dirtyCount++;
@@ -3747,7 +3881,7 @@
         }
 
         return {
-          schemaVersion: '1.1',
+          schemaVersion: '1.2',
           exportedAt: new Date().toISOString(),
           reviewer: currentAuthor,
           reportMeta: ex.reportMeta || {},
@@ -3845,6 +3979,7 @@
               blockIndex: typeof inc.blockIndex === 'number' ? inc.blockIndex : null,
               excerpt: String(inc.excerpt || '').slice(0, 180),
               anchor: inc.anchor || null,
+              suggestion: inc.parentId ? null : normalizeSuggestion(inc.suggestion),
               category: inc.parentId ? 'reply' : (CATEGORIES[inc.category] ? inc.category : 'suggestion'),
               author: String(inc.author || data.reviewer || 'Anónimo'),
               text: String(inc.text),
@@ -3999,6 +4134,147 @@
         };
       }
 
+      function exportAiRevisionPack(optsAi) {
+        var o = optsAi || {};
+        var onlyOpen = o.onlyOpen !== false;
+        var includeApprovals = !!o.includeApprovals;
+        var includeProtocol = o.includeProtocol !== false;
+        var format = o.format === 'json' ? 'json' : 'markdown';
+        var severityRank = { blocker: 0, question: 1, suggestion: 2, approval: 3 };
+        var severityTag = {
+          blocker: 'BLOQUEANTE',
+          question: 'DUDA',
+          suggestion: 'SUGERENCIA',
+          approval: 'APROBADO'
+        };
+
+        var roots = state.comments.filter(function (c) {
+          if (c.parentId) return false;
+          if (onlyOpen && isCommentResolved(c.id)) return false;
+          if (!includeApprovals && c.category === 'approval') return false;
+          return true;
+        });
+
+        var byFile = Object.create(null);
+        for (var i = 0; i < roots.length; i++) {
+          var cm = roots[i];
+          var fp = cm.file || '(sin archivo)';
+          if (!byFile[fp]) byFile[fp] = [];
+          byFile[fp].push(cm);
+        }
+
+        var fileNames = Object.keys(byFile).sort();
+        var structuredFiles = fileNames.map(function (fp) {
+          var items = byFile[fp].slice().sort(function (a, b) {
+            var ra = Object.prototype.hasOwnProperty.call(severityRank, a.category) ? severityRank[a.category] : 9;
+            var rb = Object.prototype.hasOwnProperty.call(severityRank, b.category) ? severityRank[b.category] : 9;
+            if (ra !== rb) return ra - rb;
+            return (a.lineNumber || 0) - (b.lineNumber || 0);
+          });
+
+          return {
+            file: fp,
+            threads: items.map(function (c) {
+              var anch = c.anchor || null;
+              var replies = getReplies(c.id).map(function (rp) {
+                return {
+                  id: rp.id,
+                  author: rp.author,
+                  text: rp.text,
+                  createdAt: rp.createdAt
+                };
+              });
+              return {
+                commentId: c.id,
+                category: c.category,
+                severity: severityTag[c.category] || c.category.toUpperCase(),
+                resolved: isCommentResolved(c.id),
+                author: c.author,
+                scope: c.scope,
+                side: c.side,
+                lineNumber: c.lineNumber,
+                sectionHeading: anch ? (anch.sectionHeading || '') : '',
+                exactText: (anch && anch.exactText) || c.excerpt || '',
+                quote: anch && anch.quote ? anch.quote : null,
+                contextBefore: anch ? (anch.contextBefore || '') : '',
+                contextAfter: anch ? (anch.contextAfter || '') : '',
+                text: c.text,
+                suggestion: c.suggestion || null,
+                replies: replies
+              };
+            })
+          };
+        });
+
+        if (format === 'json') {
+          return JSON.stringify({
+            schemaVersion: '1.2',
+            generatedAt: new Date().toISOString(),
+            reportMeta: o.reportMeta || {},
+            onlyOpen: onlyOpen,
+            includeApprovals: includeApprovals,
+            totalThreads: roots.length,
+            files: structuredFiles
+          }, null, 2);
+        }
+
+        var lines = ['# Paquete de Revisión para Asistente IA', ''];
+        if (o.reportMeta && o.reportMeta.title) {
+          lines.push('**Revisión:** ' + o.reportMeta.title);
+        }
+        lines.push('**Fecha:** ' + new Date().toISOString().slice(0, 10));
+        lines.push('**Hilos incluidos:** ' + roots.length + (onlyOpen ? ' (solo pendientes)' : ' (todos)'));
+        lines.push('');
+
+        if (includeProtocol) {
+          lines.push('## Protocolo para el Asistente IA');
+          lines.push('');
+          lines.push('1. Aplica los cambios solicitados en hilos **BLOQUEANTE** y **SUGERENCIA** sobre los archivos correspondientes (rotando `despues/` -> `antes/` y escribiendo la nueva versión en `despues/`, o en `despues_2/` si trabajas en modo dry-run).');
+          lines.push('2. Cuando un hilo incluya un bloque **Cambio propuesto (`originalText` -> `proposedText`)**, prioriza aplicar esa redacción exacta salvo que exista una respuesta posterior en el hilo indicando otro ajuste.');
+          lines.push('3. **No inventes respuestas** a los hilos marcados como **DUDA**: deja constancia de la pregunta pendiente para decisión humana.');
+          lines.push('4. Genera o actualiza `feedback/feedback_ai_assistant.json` (`schemaVersion: "1.2"`) con una respuesta (`parentId` = `commentId`) explicando cada cambio aplicado, **sin** añadir entradas en `resolutions` como `resolved` (la validación final la hacen los revisores humanos en la siguiente ronda).');
+          lines.push('');
+        }
+
+        if (structuredFiles.length === 0) {
+          lines.push('_No hay hilos pendientes que requieran acción según los filtros seleccionados._');
+          return lines.join('\n');
+        }
+
+        for (var fi = 0; fi < structuredFiles.length; fi++) {
+          var fObj = structuredFiles[fi];
+          lines.push('## 📄 `' + fObj.file + '`');
+          lines.push('');
+          for (var ti = 0; ti < fObj.threads.length; ti++) {
+            var th = fObj.threads[ti];
+            var loc = th.lineNumber ? ('Línea ' + th.lineNumber + (th.side === 'before' ? ' (antes)' : '')) : 'Nivel archivo';
+            lines.push('### [' + th.severity + '] `' + th.commentId + '` · ' + loc + ' · por **' + th.author + '**');
+            if (th.sectionHeading) lines.push('- **Sección:** `' + th.sectionHeading + '`');
+            if (th.quote && th.quote.exact) {
+              lines.push('- **Texto seleccionado:** `"' + th.quote.exact + '"`' +
+                (th.quote.prefix || th.quote.suffix ? ' (contexto: `...' + th.quote.prefix + '[' + th.quote.exact + ']' + th.quote.suffix + '...`)' : ''));
+            } else if (th.exactText) {
+              lines.push('- **Línea de referencia:** `' + th.exactText + '`');
+            }
+            lines.push('- **Comentario:** ' + th.text);
+            if (th.suggestion && th.suggestion.proposedText) {
+              lines.push('- **Cambio propuesto:**');
+              lines.push('  - Original: `' + th.suggestion.originalText + '`');
+              lines.push('  - Propuesto: `' + th.suggestion.proposedText + '`');
+            }
+            if (th.replies.length > 0) {
+              lines.push('- **Respuestas en hilo:**');
+              for (var ri = 0; ri < th.replies.length; ri++) {
+                var rp = th.replies[ri];
+                lines.push('  - **' + rp.author + ':** ' + rp.text);
+              }
+            }
+            lines.push('');
+          }
+        }
+        return lines.join('\n');
+      }
+
       return {
         setAuthor: setAuthor,
         getAuthor: getAuthor,
@@ -4025,7 +4301,8 @@
         exportFeedbackJson: exportFeedbackJson,
         importFeedbackPayloads: importFeedbackPayloads,
         exportMarkdownSummary: exportMarkdownSummary,
-        buildStatusSummary: buildStatusSummary
+        buildStatusSummary: buildStatusSummary,
+        exportAiRevisionPack: exportAiRevisionPack
       };
     }
 
@@ -4181,14 +4458,14 @@
       return headings;
     }
 
-    function captureAnchor(file, side, lineNumber) {
+    function captureAnchor(file, side, lineNumber, quote) {
       if (!file || !lineNumber) return null;
       var text = side === 'before' ? file.oldText : file.newText;
       var lines = splitLinesRaw(text);
       if (lineNumber < 1 || lineNumber > lines.length) return null;
       var headings = computeSectionHeadings(lines);
       var idx = lineNumber - 1;
-      return {
+      var anchor = {
         lineNumber: lineNumber,
         side: side || 'after',
         exactText: lines[idx].slice(0, 400),
@@ -4196,6 +4473,53 @@
         contextAfter: idx + 1 < lines.length ? lines[idx + 1].slice(0, 200) : '',
         sectionHeading: headings[idx] || ''
       };
+      if (quote && typeof quote === 'object' && String(quote.exact || '').trim()) {
+        anchor.quote = {
+          exact: String(quote.exact).trim().slice(0, 300),
+          prefix: String(quote.prefix || '').slice(-40),
+          suffix: String(quote.suffix || '').slice(0, 40)
+        };
+      }
+      return anchor;
+    }
+
+    function stripMdInline(str) {
+      return String(str || '')
+        .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/[`*_~]/g, '');
+    }
+
+    function findLineByQuote(lines, headings, quote, sectionHeading) {
+      if (!lines || !quote || !quote.exact) return null;
+      var qTrim = String(quote.exact).trim();
+      if (qTrim.length < 2) return null;
+      var qLower = qTrim.toLowerCase();
+      var prefixLower = String(quote.prefix || '').trim().toLowerCase();
+      var suffixLower = String(quote.suffix || '').trim().toLowerCase();
+
+      var bestLn = -1;
+      var bestScore = -1;
+      for (var i = 0; i < lines.length; i++) {
+        var raw = lines[i];
+        var plain = stripMdInline(raw);
+        var rawLow = raw.toLowerCase();
+        var plainLow = plain.toLowerCase();
+        var idx = rawLow.indexOf(qLower);
+        if (idx === -1) idx = plainLow.indexOf(qLower);
+        if (idx === -1) continue;
+
+        var score = 1;
+        if (rawLow.indexOf(qLower) !== -1) score += 0.5;
+        if (prefixLower && (rawLow.indexOf(prefixLower) !== -1 || plainLow.indexOf(prefixLower) !== -1)) score += 1.5;
+        if (suffixLower && (rawLow.indexOf(suffixLower) !== -1 || plainLow.indexOf(suffixLower) !== -1)) score += 1.5;
+        if (sectionHeading && headings && headings[i] === sectionHeading) score += 1.0;
+        if (score > bestScore) {
+          bestScore = score;
+          bestLn = i + 1;
+        }
+      }
+      return bestLn !== -1 ? { lineNumber: bestLn } : null;
     }
 
     function findBestLine(lines, headings, anchor) {
@@ -4429,6 +4753,19 @@
           status: 'fuzzy',
           note: 'Texto editado (original L' + anchor.lineNumber + ')'
         };
+      }
+
+      // 1b. If full line wasn't matched (e.g. paragraph split/merged), try inline quote anchor
+      if (anchor.quote && anchor.quote.exact) {
+        var qHit = findLineByQuote(newLines, newHeadings, anchor.quote, anchor.sectionHeading);
+        if (qHit) {
+          return {
+            side: 'after',
+            lineNumber: qHit.lineNumber,
+            status: 'relocated',
+            note: 'Cita reubicada (antes L' + anchor.lineNumber + ')'
+          };
+        }
       }
 
       // 2. Version-rotation projection: find in antes/ (oldLines) and project through file.ops
@@ -5230,11 +5567,16 @@
       head.appendChild(actions);
       card.appendChild(head);
 
-      if (relocInfo && relocInfo.status !== 'exact' && comment.excerpt) {
+      if ((relocInfo && relocInfo.status !== 'exact' && comment.excerpt) || (comment.anchor && comment.anchor.quote && comment.anchor.quote.exact)) {
         var quoteEl = document.createElement('div');
         quoteEl.className = 'comment-quote';
-        quoteEl.title = comment.excerpt;
-        quoteEl.textContent = 'Original: "' + comment.excerpt + '"';
+        if (comment.anchor && comment.anchor.quote && comment.anchor.quote.exact) {
+          quoteEl.title = comment.anchor.quote.exact;
+          quoteEl.textContent = 'Selección: "' + comment.anchor.quote.exact + '"';
+        } else {
+          quoteEl.title = comment.excerpt;
+          quoteEl.textContent = 'Original: "' + comment.excerpt + '"';
+        }
         card.appendChild(quoteEl);
       }
 
@@ -5243,10 +5585,26 @@
         edWrap.className = 'comment-composer';
         var ta = document.createElement('textarea');
         ta.value = comment.text;
+        var edOrig = (comment.suggestion && comment.suggestion.originalText) ||
+          (comment.anchor && comment.anchor.quote && comment.anchor.quote.exact) ||
+          comment.excerpt || '';
+        var edSug = createSuggestionEditorUI({
+          enabled: Boolean(comment.suggestion && comment.suggestion.proposedText),
+          originalText: edOrig,
+          proposedText: comment.suggestion ? comment.suggestion.proposedText : edOrig
+        });
+
         var bar = document.createElement('div');
         bar.className = 'comment-composer-bar';
 
+        var leftControls = document.createElement('div');
+        leftControls.style.display = 'flex';
+        leftControls.style.gap = '6px';
+        leftControls.style.flexWrap = 'wrap';
         var sel = createCategorySelect(comment.category);
+        leftControls.appendChild(sel);
+        leftControls.appendChild(edSug.toggleBtn);
+
         var btns = document.createElement('div');
         btns.style.display = 'flex';
         btns.style.gap = '6px';
@@ -5265,8 +5623,13 @@
         saveBtn.className = 'btn btn-sm btn-primary';
         saveBtn.textContent = 'Guardar';
         saveBtn.addEventListener('click', function () {
-          if (!ta.value.trim()) return;
-          feedbackMgr.updateComment(comment.id, { text: ta.value.trim(), category: sel.value });
+          var nextSug = edSug.getSuggestion();
+          if (!ta.value.trim() && !nextSug) return;
+          feedbackMgr.updateComment(comment.id, {
+            text: ta.value.trim() || 'Propuesta de cambio:',
+            category: sel.value,
+            suggestion: nextSug
+          });
           appState.editingCommentId = null;
           renderActiveFilePreservingScroll();
           renderDrawerComments();
@@ -5275,9 +5638,10 @@
 
         btns.appendChild(cancelBtn);
         btns.appendChild(saveBtn);
-        bar.appendChild(sel);
+        bar.appendChild(leftControls);
         bar.appendChild(btns);
         edWrap.appendChild(ta);
+        edWrap.appendChild(edSug.wrap);
         edWrap.appendChild(bar);
         card.appendChild(edWrap);
       } else {
@@ -5285,6 +5649,9 @@
         body.className = 'comment-body';
         body.textContent = comment.text;
         card.appendChild(body);
+        if (comment.suggestion && comment.suggestion.proposedText) {
+          card.appendChild(renderSuggestionBox(comment.suggestion));
+        }
       }
 
       // Nested replies
@@ -5357,6 +5724,97 @@
       return card;
     }
 
+    function createSuggestionEditorUI(optsSug) {
+      var sugOn = Boolean(optsSug && optsSug.enabled);
+      var origText = String((optsSug && optsSug.originalText) || '');
+      var wrap = document.createElement('div');
+      wrap.className = 'composer-suggestion-wrap' + (sugOn ? '' : ' hidden');
+
+      var hdr = document.createElement('div');
+      hdr.className = 'composer-suggestion-label';
+      hdr.innerHTML = '<span>✏️ Cambio propuesto sobre: <code>' +
+        MarkdownVisualDiff.escapeHtml(origText ? (origText.slice(0, 70) + (origText.length > 70 ? '…' : '')) : '(texto nuevo)') + '</code></span>';
+
+      var propTa = document.createElement('textarea');
+      propTa.style.minHeight = '52px';
+      propTa.placeholder = 'Escribe aquí la redacción exacta propuesta...';
+      propTa.value = String(optsSug && optsSug.proposedText != null ? optsSug.proposedText : origText);
+
+      var prev = document.createElement('div');
+      prev.className = 'composer-suggestion-preview';
+
+      function updatePrev() {
+        if (!propTa.value.trim()) {
+          prev.innerHTML = '<span style="color:var(--text-subtle);">Escribe la nueva redacción para previsualizar el cambio.</span>';
+          return;
+        }
+        prev.innerHTML = MarkdownVisualDiff.renderInlineWordDiff(origText, propTa.value).html;
+      }
+      propTa.addEventListener('input', updatePrev);
+      updatePrev();
+
+      wrap.appendChild(hdr);
+      wrap.appendChild(propTa);
+      wrap.appendChild(prev);
+
+      var toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'btn btn-sm' + (sugOn ? ' btn-primary' : '');
+      toggleBtn.textContent = '✏️ Proponer cambio';
+      toggleBtn.addEventListener('click', function () {
+        sugOn = !sugOn;
+        toggleBtn.className = 'btn btn-sm' + (sugOn ? ' btn-primary' : '');
+        wrap.classList.toggle('hidden', !sugOn);
+        if (sugOn) setTimeout(function () { propTa.focus(); }, 10);
+      });
+
+      return {
+        toggleBtn: toggleBtn,
+        wrap: wrap,
+        getSuggestion: function () {
+          if (!sugOn || !propTa.value.trim()) return null;
+          return { originalText: origText, proposedText: propTa.value.trim() };
+        },
+        focusInput: function () { propTa.focus(); }
+      };
+    }
+
+    function renderSuggestionBox(suggestion) {
+      var box = document.createElement('div');
+      box.className = 'comment-suggestion-box';
+      var hdr = document.createElement('div');
+      hdr.className = 'suggestion-header';
+      hdr.innerHTML = '<span>✏️ Cambio propuesto</span>';
+
+      var copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn btn-sm';
+      copyBtn.style.padding = '1px 6px';
+      copyBtn.style.fontSize = '11px';
+      copyBtn.textContent = '📋 Copiar propuesta';
+      copyBtn.addEventListener('click', function () {
+        var txt = suggestion.proposedText || '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(function () {
+            showToast('Propuesta de cambio copiada al portapapeles.');
+          }).catch(function () {
+            showToast('No se pudo copiar al portapapeles.');
+          });
+        } else {
+          showToast('Portapapeles no disponible en este navegador.');
+        }
+      });
+      hdr.appendChild(copyBtn);
+
+      var diffEl = document.createElement('div');
+      diffEl.className = 'suggestion-diff-body';
+      diffEl.innerHTML = MarkdownVisualDiff.renderInlineWordDiff(suggestion.originalText || '', suggestion.proposedText || '').html;
+
+      box.appendChild(hdr);
+      box.appendChild(diffEl);
+      return box;
+    }
+
     function createCategorySelect(initial) {
       var sel = document.createElement('select');
       sel.style.padding = '4px 8px';
@@ -5377,13 +5835,47 @@
       var box = document.createElement('div');
       box.className = 'comment-composer';
 
+      var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+      var lineRawText = '';
+      if (activeF && target.lineNumber) {
+        var sideTxt = target.side === 'before' ? activeF.oldText : activeF.newText;
+        var sideLines = DiffEngine.normalizeLineEndings(sideTxt).split('\n');
+        if (target.lineNumber >= 1 && target.lineNumber <= sideLines.length) {
+          lineRawText = sideLines[target.lineNumber - 1];
+        }
+      }
+      var origForSuggestion = target.selectedText || lineRawText || target.excerpt || '';
+
+      if (target.quote && target.quote.exact) {
+        var qHint = document.createElement('div');
+        qHint.className = 'comment-quote';
+        qHint.style.marginTop = '0';
+        qHint.textContent = 'Sobre selección: "' + target.quote.exact + '"';
+        box.appendChild(qHint);
+      }
+
       var ta = document.createElement('textarea');
-      ta.placeholder = 'Escribe tu comentario o sugerencia para el equipo...';
+      ta.placeholder = target.initialSuggestMode
+        ? 'Motivo breve de tu propuesta (opcional si completas el cambio propuesto)...'
+        : 'Escribe tu comentario o sugerencia para el equipo...';
+
+      var sugUI = createSuggestionEditorUI({
+        enabled: Boolean(target.initialSuggestMode),
+        originalText: origForSuggestion,
+        proposedText: origForSuggestion
+      });
 
       var bar = document.createElement('div');
       bar.className = 'comment-composer-bar';
 
+      var leftControls = document.createElement('div');
+      leftControls.style.display = 'flex';
+      leftControls.style.gap = '6px';
+      leftControls.style.flexWrap = 'wrap';
       var sel = createCategorySelect('suggestion');
+      leftControls.appendChild(sel);
+      leftControls.appendChild(sugUI.toggleBtn);
+
       var btns = document.createElement('div');
       btns.style.display = 'flex';
       btns.style.gap = '6px';
@@ -5402,12 +5894,14 @@
       saveBtn.className = 'btn btn-sm btn-primary';
       saveBtn.textContent = 'Añadir comentario';
       saveBtn.addEventListener('click', function () {
+        var sugPayload = sugUI.getSuggestion();
         var text = ta.value.trim();
-        if (!text) return;
+        if (!text && !sugPayload) return;
+        if (!text && sugPayload) text = 'Propuesta de cambio:';
         ensureAuthorName(function (authorName) {
-          var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
-          var anchor = (activeF && target.lineNumber)
-            ? CommentRelocator.captureAnchor(activeF, target.side, target.lineNumber)
+          var curF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+          var anchor = (curF && target.lineNumber)
+            ? CommentRelocator.captureAnchor(curF, target.side, target.lineNumber, target.quote || null)
             : null;
           feedbackMgr.addComment({
             file: appState.activePath,
@@ -5415,8 +5909,9 @@
             side: target.side,
             lineNumber: target.lineNumber,
             blockIndex: target.blockIndex,
-            excerpt: target.excerpt,
+            excerpt: target.selectedText || target.excerpt,
             anchor: anchor,
+            suggestion: sugPayload,
             category: sel.value,
             author: authorName,
             text: text
@@ -5432,12 +5927,16 @@
 
       btns.appendChild(cancelBtn);
       btns.appendChild(saveBtn);
-      bar.appendChild(sel);
+      bar.appendChild(leftControls);
       bar.appendChild(btns);
       box.appendChild(ta);
+      box.appendChild(sugUI.wrap);
       box.appendChild(bar);
 
-      setTimeout(function () { ta.focus(); }, 20);
+      setTimeout(function () {
+        if (target.initialSuggestMode) sugUI.focusInput();
+        else ta.focus();
+      }, 20);
       return box;
     }
 
@@ -5537,11 +6036,10 @@
     }
 
     function isSameTarget(a, b) {
-      if (!a || !b) return false;
-      return a.scope === b.scope &&
-        a.side === b.side &&
-        a.lineNumber === b.lineNumber &&
-        a.blockIndex === b.blockIndex;
+      if (!a || !b || a.scope !== b.scope) return false;
+      if (a.scope === 'file') return true;
+      if (a.scope === 'block') return a.blockIndex === b.blockIndex;
+      return a.side === b.side && a.lineNumber === b.lineNumber;
     }
 
     function openComposerFor(target) {
@@ -5552,7 +6050,116 @@
       });
     }
 
+    function collectSelectableTextNodes(rootEl, skipDel) {
+      var list = [];
+      function walk(node, insideDel, insideMark) {
+        if (!node) return;
+        if (node.nodeType === 3) {
+          if (!insideDel && !insideMark && node.nodeValue) {
+            list.push(node);
+          }
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        var tag = node.tagName;
+        var nextDel = insideDel || tag === 'DEL';
+        var nextMark = insideMark || (tag === 'MARK' && node.classList && node.classList.contains('comment-quote-mark'));
+        if (skipDel && nextDel) return;
+        for (var ch = node.firstChild; ch; ch = ch.nextSibling) {
+          walk(ch, nextDel, nextMark);
+        }
+      }
+      walk(rootEl, false, false);
+      return list;
+    }
+
+    function highlightQuotesInElement(contentEl, blkComments, blkStatus, onSelectComment) {
+      var quoted = (blkComments || []).filter(function (c) {
+        return c.anchor && c.anchor.quote && c.anchor.quote.exact;
+      });
+      if (quoted.length === 0) return;
+
+      var skipDel = blkStatus !== 'deleted';
+      quoted.forEach(function (c) {
+        var q = c.anchor.quote;
+        var exact = String(q.exact || '').trim();
+        if (exact.length < 2) return;
+
+        var nodes = collectSelectableTextNodes(contentEl, skipDel);
+        if (nodes.length === 0) return;
+
+        var full = '';
+        var spans = [];
+        for (var i = 0; i < nodes.length; i++) {
+          var txt = nodes[i].nodeValue;
+          spans.push({ node: nodes[i], start: full.length, end: full.length + txt.length });
+          full += txt;
+        }
+
+        var fullLow = full.toLowerCase();
+        var exactLow = exact.toLowerCase();
+        var prefLow = String(q.prefix || '').toLowerCase();
+        var sufLow = String(q.suffix || '').toLowerCase();
+        var bestIdx = -1;
+        var bestScore = -1;
+        var pos = fullLow.indexOf(exactLow);
+        while (pos !== -1) {
+          var sc = (full.slice(pos, pos + exact.length) === exact) ? 1 : 0.5;
+          if (prefLow && fullLow.slice(Math.max(0, pos - prefLow.length - 8), pos).indexOf(prefLow) !== -1) sc += 2;
+          if (sufLow && fullLow.slice(pos + exact.length, pos + exact.length + sufLow.length + 8).indexOf(sufLow) !== -1) sc += 2;
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestIdx = pos;
+          }
+          pos = fullLow.indexOf(exactLow, pos + 1);
+        }
+        if (bestIdx === -1) return;
+
+        var mStart = bestIdx;
+        var mEnd = bestIdx + exact.length;
+        var isRes = feedbackMgr.isCommentResolved(c.id);
+        var segments = [];
+        for (var s = 0; s < spans.length; s++) {
+          var sp = spans[s];
+          if (sp.end <= mStart || sp.start >= mEnd) continue;
+          segments.push({
+            node: sp.node,
+            localStart: Math.max(0, mStart - sp.start),
+            localEnd: Math.min(sp.node.nodeValue.length, mEnd - sp.start)
+          });
+        }
+
+        for (var k = segments.length - 1; k >= 0; k--) {
+          var seg = segments[k];
+          var raw = seg.node.nodeValue;
+          var before = raw.slice(0, seg.localStart);
+          var mid = raw.slice(seg.localStart, seg.localEnd);
+          var after = raw.slice(seg.localEnd);
+          if (!mid) continue;
+          var frag = document.createDocumentFragment();
+          if (before) frag.appendChild(document.createTextNode(before));
+          var mk = document.createElement('mark');
+          mk.className = 'comment-quote-mark' + (isRes ? ' is-resolved' : '');
+          mk.setAttribute('data-comment-id', c.id);
+          mk.title = (c.author || 'Revisor') + ': ' + (c.text || '');
+          mk.textContent = mid;
+          mk.addEventListener('click', (function (cm) {
+            return function (ev) {
+              ev.stopPropagation();
+              onSelectComment(cm);
+            };
+          })(c));
+          frag.appendChild(mk);
+          if (after) frag.appendChild(document.createTextNode(after));
+          if (seg.node.parentNode) {
+            seg.node.parentNode.replaceChild(frag, seg.node);
+          }
+        }
+      });
+    }
+
     function renderActiveFile() {
+      hideSelectionPopover();
       var header = $('active-file-header');
       var scroll = $('diff-scroll');
       if (!appState.comparison || !appState.activePath) {
@@ -5773,7 +6380,16 @@
         wrap.appendChild(toolbar);
 
         var content = document.createElement('div');
+        content.className = 'md-block-content';
+        content.setAttribute('data-block-index', String(blk.blockIndex));
+        content.setAttribute('data-block-side', blk.side);
+        content.setAttribute('data-block-status', blk.status);
+        content.setAttribute('data-line-range', blk.startLine + ':' + blk.endLine);
         content.innerHTML = blk.html;
+        highlightQuotesInElement(content, blkComments, blk.status, function () {
+          appState.expandedThreads.add(threadKey);
+          renderActiveFilePreservingScroll();
+        });
         wrap.appendChild(content);
 
         var isComp = isSameTarget(appState.openComposer, blkTarget);
@@ -6574,8 +7190,153 @@
         $('modal-status-summary').classList.add('hidden');
         $('modal-snapshot').classList.add('hidden');
         $('modal-author').classList.add('hidden');
+        $('modal-ai-export').classList.add('hidden');
+        hideSelectionPopover();
       }
     });
+
+    // Inline selection popover for Visual Markdown
+    var pendingSelectionTarget = null;
+    function hideSelectionPopover() {
+      pendingSelectionTarget = null;
+      $('selection-popover').classList.add('hidden');
+    }
+
+    function findAncestorWithClass(node, clsName, stopAt) {
+      var cur = node && node.nodeType === 3 ? node.parentNode : node;
+      while (cur && cur !== stopAt) {
+        if (cur.nodeType === 1 && cur.classList && cur.classList.contains(clsName)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+
+    function isInsideTag(node, tagName, stopAt) {
+      var cur = node && node.nodeType === 3 ? node.parentNode : node;
+      while (cur && cur !== stopAt) {
+        if (cur.nodeType === 1 && cur.tagName === tagName) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+
+    function resolveSelectionLineNumber(fileObj, side, startLine, endLine, selectedText) {
+      if (!fileObj || !startLine) return startLine || 1;
+      var raw = side === 'before' ? fileObj.oldText : fileObj.newText;
+      var lines = DiffEngine.normalizeLineEndings(raw).split('\n');
+      var qLow = selectedText.toLowerCase();
+      var fromIdx = Math.max(0, startLine - 1);
+      var toIdx = Math.min(lines.length - 1, (endLine || startLine) - 1);
+      for (var i = fromIdx; i <= toIdx; i++) {
+        var stripped = lines[i].replace(/[`*_~]/g, '').toLowerCase();
+        if (lines[i].toLowerCase().indexOf(qLow) !== -1 || stripped.indexOf(qLow) !== -1) {
+          return i + 1;
+        }
+      }
+      return startLine;
+    }
+
+    function handleVisualTextSelection() {
+      if (appState.viewMode !== 'visual' || !appState.comparison || !appState.activePath) {
+        hideSelectionPopover();
+        return;
+      }
+      var sel = window.getSelection ? window.getSelection() : null;
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        hideSelectionPopover();
+        return;
+      }
+      var range = sel.getRangeAt(0);
+      var scrollEl = $('diff-scroll');
+      if (!scrollEl.contains(range.startContainer) || !scrollEl.contains(range.endContainer)) {
+        hideSelectionPopover();
+        return;
+      }
+      var blkA = findAncestorWithClass(range.startContainer, 'md-block-content', scrollEl);
+      var blkB = findAncestorWithClass(range.endContainer, 'md-block-content', scrollEl);
+      if (!blkA || blkA !== blkB) {
+        hideSelectionPopover();
+        return;
+      }
+      var blkStatus = blkA.getAttribute('data-block-status') || 'equal';
+      if (blkStatus !== 'deleted' && (isInsideTag(range.startContainer, 'DEL', blkA) || isInsideTag(range.endContainer, 'DEL', blkA))) {
+        hideSelectionPopover();
+        return;
+      }
+      var exact = sel.toString().replace(/\s+/g, ' ').trim();
+      if (exact.length < 2 || exact.length > 300) {
+        hideSelectionPopover();
+        return;
+      }
+
+      var blockIdx = Number(blkA.getAttribute('data-block-index'));
+      var side = blkA.getAttribute('data-block-side') || 'after';
+      var rangeAttr = (blkA.getAttribute('data-line-range') || '1:1').split(':');
+      var startLn = Number(rangeAttr[0]) || 1;
+      var endLn = Number(rangeAttr[1]) || startLn;
+
+      var nodes = collectSelectableTextNodes(blkA, blkStatus !== 'deleted');
+      var full = '';
+      var startChar = -1;
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i] === range.startContainer) {
+          startChar = full.length + range.startOffset;
+        }
+        full += nodes[i].nodeValue;
+      }
+      if (startChar === -1) {
+        startChar = full.toLowerCase().indexOf(exact.toLowerCase());
+      }
+      var prefix = startChar > 0 ? full.slice(Math.max(0, startChar - 32), startChar) : '';
+      var suffix = startChar >= 0 ? full.slice(startChar + exact.length, startChar + exact.length + 32) : '';
+
+      var activeF = appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+      var resolvedLn = resolveSelectionLineNumber(activeF, side, startLn, endLn, exact);
+
+      pendingSelectionTarget = {
+        scope: 'block',
+        side: side,
+        lineNumber: resolvedLn,
+        blockIndex: blockIdx,
+        excerpt: exact.slice(0, 180),
+        selectedText: exact,
+        quote: { exact: exact, prefix: prefix, suffix: suffix }
+      };
+
+      var rect = range.getBoundingClientRect();
+      var pop = $('selection-popover');
+      pop.classList.remove('hidden');
+      var topPx = Math.max(8, rect.top - 42);
+      var leftPx = Math.min(window.innerWidth - 270, Math.max(8, rect.left));
+      pop.style.top = topPx + 'px';
+      pop.style.left = leftPx + 'px';
+    }
+
+    $('diff-scroll').addEventListener('mouseup', function () {
+      setTimeout(handleVisualTextSelection, 10);
+    });
+    $('diff-scroll').addEventListener('keyup', function (e) {
+      if (e.shiftKey) setTimeout(handleVisualTextSelection, 10);
+    });
+    $('diff-scroll').addEventListener('scroll', hideSelectionPopover);
+    document.addEventListener('mousedown', function (e) {
+      var pop = $('selection-popover');
+      if (!pop.classList.contains('hidden') && !pop.contains(e.target) && !$('diff-scroll').contains(e.target)) {
+        hideSelectionPopover();
+      }
+    });
+
+    function openFromSelection(suggestMode) {
+      if (!pendingSelectionTarget) return;
+      var tgt = Object.assign({}, pendingSelectionTarget, { initialSuggestMode: Boolean(suggestMode) });
+      if (window.getSelection) {
+        try { window.getSelection().removeAllRanges(); } catch (err) {}
+      }
+      hideSelectionPopover();
+      openComposerFor(tgt);
+    }
+    $('btn-sel-comment').addEventListener('click', function () { openFromSelection(false); });
+    $('btn-sel-suggest').addEventListener('click', function () { openFromSelection(true); });
 
     // Global Content Search Modal
     function highlightSearchTerm(text, query) {
@@ -6779,6 +7540,59 @@
       var md = FeedbackManager.exportStatusSummaryMarkdown(lastSummaryData, feedbackMgr.getComments(), feedbackMgr.isCommentResolved);
       var dateStr = new Date().toISOString().slice(0, 10);
       downloadTextFile('acta_revision_' + dateStr + '.md', md, 'text/markdown;charset=utf-8');
+    });
+
+    // AI Revision Export Modal
+    function refreshAiExportPreview() {
+      var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'markdown';
+      $('chk-ai-include-protocol').disabled = fmt === 'json';
+      $('ai-export-preview').value = feedbackMgr.exportAiRevisionPack({
+        onlyOpen: $('chk-ai-only-open').checked,
+        includeApprovals: $('chk-ai-include-approvals').checked,
+        includeProtocol: $('chk-ai-include-protocol').checked,
+        format: fmt,
+        reportMeta: appState.reportMeta || {}
+      });
+    }
+
+    function openAiExportModal() {
+      refreshAiExportPreview();
+      $('modal-ai-export').classList.remove('hidden');
+    }
+
+    $('btn-open-ai-export').addEventListener('click', openAiExportModal);
+    $('btn-summary-ai-export').addEventListener('click', function () {
+      $('modal-status-summary').classList.add('hidden');
+      openAiExportModal();
+    });
+    $('chk-ai-only-open').addEventListener('change', refreshAiExportPreview);
+    $('chk-ai-include-approvals').addEventListener('change', refreshAiExportPreview);
+    $('chk-ai-include-protocol').addEventListener('change', refreshAiExportPreview);
+    $('sel-ai-format').addEventListener('change', refreshAiExportPreview);
+    $('btn-close-ai-export').addEventListener('click', function () { $('modal-ai-export').classList.add('hidden'); });
+    $('btn-close-ai-export-footer').addEventListener('click', function () { $('modal-ai-export').classList.add('hidden'); });
+
+    $('btn-ai-copy').addEventListener('click', function () {
+      var txt = $('ai-export-preview').value;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(function () {
+          showToast('Paquete de revisión IA copiado al portapapeles.');
+        }).catch(function () {
+          var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
+          downloadTextFile('revision_ia.' + fmt, txt, 'text/plain;charset=utf-8');
+        });
+      } else {
+        var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
+        downloadTextFile('revision_ia.' + fmt, txt, 'text/plain;charset=utf-8');
+      }
+    });
+
+    $('btn-ai-download').addEventListener('click', function () {
+      var txt = $('ai-export-preview').value;
+      var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
+      var dateStr = new Date().toISOString().slice(0, 10);
+      var mime = fmt === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
+      downloadTextFile('revision_ia_' + dateStr + '.' + fmt, txt, mime);
     });
 
     // Comments drawer & Import/Export

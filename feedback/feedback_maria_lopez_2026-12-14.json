@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.1",
+  "schemaVersion": "1.2",
   "exportedAt": "2026-12-14T11:30:00.000Z",
   "reviewer": "María López",
   "reportMeta": {
@@ -38,7 +38,16 @@
         "exactText": "- Las solicitudes de más de 5 días consecutivos deben enviarse con **10 días hábiles** de antelación.",
         "contextBefore": "",
         "contextAfter": "- Los días pendientes del ejercicio anterior pueden disfrutarse hasta el **15 de marzo** del año siguiente.",
-        "sectionHeading": "## 1. Días disponibles y devengo"
+        "sectionHeading": "## 1. Días disponibles y devengo",
+        "quote": {
+          "exact": "10 días hábiles",
+          "prefix": "deben enviarse con ",
+          "suffix": " de antelación."
+        }
+      },
+      "suggestion": {
+        "originalText": "10 días hábiles de antelación.",
+        "proposedText": "10 días hábiles de antelación (15 días hábiles en julio y agosto)."
       },
       "category": "suggestion",
       "author": "María López",

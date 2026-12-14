@@ -314,7 +314,7 @@ test('FeedbackManager: resolución de autor (#user / ?user / storage), nombre de
 
   // Exporting onlyCurrentAuthor keeps only Ana's comment
   const mineOnly = mgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 3 });
-  assert.equal(mineOnly.schemaVersion, '1.1');
+  assert.equal(mineOnly.schemaVersion, '1.2');
   assert.equal(mineOnly.comments.length, 1);
   assert.equal(mineOnly.comments[0].author, 'Ana Gómez');
   assert.equal(mineOnly.summary.byCategory.blocker, 1);
@@ -400,6 +400,10 @@ test('Autocontención y protección de salida en comparador.html', () => {
   assert.ok(rawHtml.includes('id="input-auto-refresh-sec"'), 'Debe incluir el campo editable de segundos para auto-refresco');
   assert.ok(rawHtml.includes('id="drop-feedback-only"'), 'Debe incluir la zona de carga opcional de feedback/ en Opciones avanzadas');
   assert.ok(rawHtml.includes('id="input-feedback-dir"'), 'Debe incluir el input de carpeta feedback/ en Opciones avanzadas');
+  assert.ok(rawHtml.includes('id="selection-popover"'), 'Debe incluir popover de selección inline');
+  assert.ok(rawHtml.includes('id="btn-sel-comment"') && rawHtml.includes('id="btn-sel-suggest"'), 'Debe incluir botones de comentar y proponer cambio sobre selección');
+  assert.ok(rawHtml.includes('id="modal-ai-export"') && rawHtml.includes('id="btn-open-ai-export"'), 'Debe incluir modal y botón de exportación para IA');
+  assert.ok(!rawHtml.includes('Aplicar a despues'), 'comparador.html debe mantenerse estrictamente de solo lectura sobre despues/');
   assert.ok(rawHtml.includes('data-context="full"') && rawHtml.includes('data-context="changes"'), 'Debe incluir selector Completo / Solo cambios');
   assert.ok(rawHtml.includes('comment-bubble-btn'), 'Debe incluir burbujas colapsables de comentarios');
   assert.ok(rawHtml.includes('refreshFeedbackFromDisk'), 'Debe refrescar feedback automáticamente al guardar');
@@ -1007,4 +1011,98 @@ test('Integración Ronda 2 real: despues/ vs despues_2/ con feedback/*.json reub
   const tfComments = toHost(mgr.getComments({ file: 'tarifas-2026.md', onlyRoot: true }));
   const tfReloc = CommentRelocator.relocateCommentsForFile(tfComments, byPath['tarifas-2026.md']);
   assert.equal(tfReloc['cmt_sample_carlos_3'].status, 'on_deleted');
+});
+
+test('FeedbackManager v1.2: sugerencias (suggestion), anchor.quote, exportAiRevisionPack y FolderLoader ignora .github', () => {
+  const { CommentRelocator } = api;
+
+  // .github debe ser ignorado para no contaminar diffs si se abre la raíz del repo
+  assert.equal(FolderLoader.isIgnoredPath('.github/skills/markdown-review-round/SKILL.md'), true);
+  assert.equal(FolderLoader.isIgnoredPath('antes/politica.md'), false);
+
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Elena Vance' });
+  const fileObj = FolderLoader.computeComparison(
+    { 'politica.md': '# Contrato\n\nLas bajas deben notificarse con 48 horas de antelación según norma.' },
+    { 'politica.md': '# Contrato\n\nLas bajas deben notificarse con 48 horas de antelación según norma vigente.' }
+  ).files[0];
+
+  const anchor = CommentRelocator.captureAnchor(fileObj, 'after', 3, {
+    exact: '48 horas de antelación',
+    prefix: 'notificarse con ',
+    suffix: ' según norma'
+  });
+  assert.equal(anchor.quote.exact, '48 horas de antelación');
+
+  const c1 = mgr.addComment({
+    file: 'politica.md',
+    scope: 'block',
+    side: 'after',
+    lineNumber: 3,
+    blockIndex: 1,
+    excerpt: '48 horas de antelación',
+    anchor,
+    suggestion: {
+      originalText: '48 horas de antelación',
+      proposedText: '72 horas de antelación'
+    },
+    category: 'blocker',
+    text: 'Ampliar plazo operativo'
+  });
+  mgr.addReply(c1.id, { author: 'Carlos', text: 'Conforme con ampliar a 72 horas.' });
+
+  const cResolved = mgr.addComment({
+    file: 'politica.md',
+    scope: 'file',
+    category: 'question',
+    text: 'Duda ya resuelta'
+  });
+  mgr.setCommentResolution(cResolved.id, 'resolved', 'Cerrado');
+
+  mgr.addComment({
+    file: 'politica.md',
+    scope: 'file',
+    category: 'approval',
+    text: 'Resto aprobado'
+  });
+
+  // Round-trip v1.2
+  const exported = mgr.exportFeedbackJson({ onlyCurrentAuthor: false, totalFiles: 1 });
+  assert.equal(exported.schemaVersion, '1.2');
+  const mgr2 = FeedbackManager.createManager({ initialAuthor: 'Bot' });
+  mgr2.importFeedbackPayloads([{ filename: 'feedback_elena.json', data: JSON.stringify(exported) }]);
+  const reloadedC1 = mgr2.getComments().find((c) => c.id === c1.id);
+  assert.equal(reloadedC1.suggestion.proposedText, '72 horas de antelación');
+  assert.equal(reloadedC1.anchor.quote.exact, '48 horas de antelación');
+
+  // AI export Markdown: solo pendientes, excluye aprobaciones por defecto, incluye protocolo, sugerencia e hilo
+  const aiMd = mgr2.exportAiRevisionPack({ onlyOpen: true, includeApprovals: false, format: 'markdown', reportMeta: { title: 'Ronda Test' } });
+  assert.ok(aiMd.includes('Protocolo para el Asistente IA'));
+  assert.ok(aiMd.includes('[BLOQUEANTE]'));
+  assert.ok(aiMd.includes('72 horas de antelación'));
+  assert.ok(aiMd.includes('Conforme con ampliar a 72 horas.'));
+  assert.ok(!aiMd.includes('Duda ya resuelta'));
+  assert.ok(!aiMd.includes('Resto aprobado'));
+
+  // AI export JSON
+  const aiJson = JSON.parse(mgr2.exportAiRevisionPack({ onlyOpen: true, includeApprovals: true, format: 'json' }));
+  assert.equal(aiJson.schemaVersion, '1.2');
+  assert.equal(aiJson.totalThreads, 2);
+  assert.equal(aiJson.files[0].threads[0].suggestion.proposedText, '72 horas de antelación');
+
+  // Reubicación asistida por anchor.quote cuando el párrafo cambia de estructura y se divide en varias líneas
+  const splitV3 = [
+    '# Contrato',
+    '',
+    'Nueva cláusula introductoria para auditoría interna y cumplimiento normativo corporativo.',
+    'Cualquier incidente operativo grave',
+    'debe tramitarse con **48 horas de antelación** conforme al procedimiento aprobado para clientes estratégicos y auditorías externas de este ejercicio.',
+    'Fin de cláusula.'
+  ].join('\n');
+  const splitFile = FolderLoader.computeComparison(
+    { 'politica.md': fileObj.newText },
+    { 'politica.md': splitV3 }
+  ).files[0];
+  const reloc = CommentRelocator.relocateCommentForFile(reloadedC1, splitFile);
+  assert.equal(reloc.status, 'relocated');
+  assert.equal(reloc.lineNumber, 5);
 });
