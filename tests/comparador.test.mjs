@@ -565,4 +565,84 @@ test('UI: comentarios en líneas en blanco / lado before en equal y .diff-box si
   assert.ok(rawHtml.includes('commentsForUnifiedOp'), 'Unificado debe recoger comentarios de before y after en líneas equal');
   assert.ok(rawHtml.includes('mapCommentsToBlocks'), 'Visual Markdown debe reasignar comentarios en líneas en blanco al bloque más cercano');
   assert.ok(/\.diff-box\s*\{[^}]*overflow:\s*visible/i.test(rawHtml), '.diff-box debe usar overflow: visible');
+  assert.ok(rawHtml.includes('id="btn-expand-all-comments"') && rawHtml.includes('id="btn-collapse-all-comments"'), 'Debe incluir botones de expandir y contraer todos los comentarios');
+  assert.ok(rawHtml.includes('expandAllCommentsForActiveFile') && rawHtml.includes('collapseAllCommentsForActiveFile'), 'Debe definir las funciones de expandir y contraer comentarios');
+  assert.ok(rawHtml.includes('id="btn-content-search"') && rawHtml.includes('id="btn-status-summary"'), 'Debe incluir botones de búsqueda global y resumen semáforo');
+  assert.ok(rawHtml.includes('id="btn-filter-my-comments"'), 'Debe incluir filtro rápido Mis comentarios');
+  assert.ok(rawHtml.includes('data-filter="has_comments"') && rawHtml.includes('data-filter="has_blockers"'), 'Debe incluir chips Con comentarios y Bloqueantes');
+});
+
+test('FolderLoader.searchContent: búsqueda global insensible a tildes/mayúsculas y filtro changedOnly', () => {
+  const walk = (d, p) => {
+    const out = [];
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      const r = p ? `${p}/${e.name}` : e.name;
+      if (e.isDirectory()) out.push(...walk(f, r));
+      else if (e.isFile()) out.push({ relativePath: r, text: fs.readFileSync(f, 'utf8') });
+    }
+    return out;
+  };
+  const bundle = FolderLoader.classifyBundleEntries([
+    ...walk(path.join(PROJECT_DIR, 'antes'), 'antes'),
+    ...walk(path.join(PROJECT_DIR, 'despues'), 'despues')
+  ]);
+  const cmp = FolderLoader.computeComparison(bundle.beforeMap, bundle.afterMap, { includeNonMd: false });
+
+  // "rgpd" appears only in modified line of onboarding-clientes.md
+  const resRgpd = FolderLoader.searchContent(cmp.files, 'rgpd', { changedOnly: true });
+  assert.equal(resRgpd.totalFilesMatched, 1);
+  assert.equal(resRgpd.groups[0].path, 'guias/onboarding-clientes.md');
+  assert.equal(resRgpd.totalChangedMatches, 1);
+
+  // "72 horas" appears in both politica-vacaciones.md (deleted) and onboarding-clientes.md (inserted)
+  const res72 = FolderLoader.searchContent(cmp.files, '72 horas', { changedOnly: true });
+  assert.equal(res72.totalFilesMatched, 2);
+
+  // "tarifa" (accent/case insensitive) finds unchanged tarifas-2026.md when changedOnly: false, and 0 when changedOnly: true
+  const resTarifaAll = FolderLoader.searchContent(cmp.files, 'TARIFAS', { changedOnly: false });
+  assert.ok(resTarifaAll.groups.some((g) => g.path === 'tarifas-2026.md'));
+  const resTarifaChg = FolderLoader.searchContent(cmp.files, 'TARIFAS', { changedOnly: true });
+  assert.equal(resTarifaChg.groups.some((g) => g.path === 'tarifas-2026.md'), false);
+});
+
+test('FeedbackManager: semáforo de resumen, revisores por archivo y exportación CSV / Acta Markdown', () => {
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Ana Gómez' });
+  const mariaJson = fs.readFileSync(path.join(PROJECT_DIR, 'feedback', 'feedback_maria_lopez_2026-12-14.json'), 'utf8');
+  const carlosJson = fs.readFileSync(path.join(PROJECT_DIR, 'feedback', 'feedback_carlos_ruiz_2026-12-14.json'), 'utf8');
+  mgr.importFeedbackPayloads([
+    { filename: 'maria.json', data: mariaJson },
+    { filename: 'carlos.json', data: carlosJson }
+  ]);
+  mgr.toggleReviewed('politica-vacaciones.md', true);
+
+  const files = [
+    { path: 'politica-vacaciones.md', status: 'modified', additions: 14, deletions: 14 },
+    { path: 'guias/onboarding-clientes.md', status: 'modified', additions: 11, deletions: 6 },
+    { path: 'tarifas-2026.md', status: 'unchanged', additions: 0, deletions: 0 }
+  ];
+
+  const summary = mgr.buildStatusSummary(files, { title: 'Comité Q1' });
+  assert.equal(summary.totals.totalFiles, 3);
+  assert.equal(summary.totals.blockerFiles, 1);
+  assert.equal(summary.totals.questionFiles, 1);
+  assert.equal(summary.totals.readyFiles, 1);
+
+  const pvRow = summary.rows.find((r) => r.path === 'politica-vacaciones.md');
+  assert.equal(pvRow.semaphore.key, 'blocker');
+  assert.deepEqual(toHost(pvRow.reviewers), ['Ana Gómez', 'María López']);
+
+  const obRow = summary.rows.find((r) => r.path === 'guias/onboarding-clientes.md');
+  assert.equal(obRow.semaphore.key, 'question');
+  assert.deepEqual(toHost(obRow.reviewers), ['Carlos Ruiz']);
+
+  const csv = FeedbackManager.exportStatusSummaryCsv(summary);
+  assert.ok(csv.startsWith('\uFEFF'), 'CSV debe llevar BOM UTF-8 para Excel');
+  assert.ok(csv.includes(';'), 'CSV debe usar punto y coma como separador');
+  assert.ok(csv.includes('politica-vacaciones.md'));
+
+  const md = FeedbackManager.exportStatusSummaryMarkdown(summary, mgr.getComments());
+  assert.ok(md.includes('# Acta de Revisión Documental'));
+  assert.ok(md.includes('🔴 Bloqueante'));
+  assert.ok(md.includes('Puntos críticos abiertos'));
 });

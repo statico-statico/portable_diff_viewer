@@ -1045,7 +1045,108 @@
     padding: 20px 22px;
     box-shadow: var(--shadow-md);
   }
+  .modal-card-wide {
+    max-width: 940px;
+    max-height: 88vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    margin-top: 10px;
+  }
   .modal-card h3 { margin: 0 0 12px; font-size: 17px; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .kpi-card {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .kpi-value { font-size: 20px; font-weight: 700; }
+  .kpi-label { font-size: 12px; color: var(--text-muted); }
+  table.summary-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  table.summary-table th,
+  table.summary-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-soft);
+    text-align: left;
+    vertical-align: middle;
+  }
+  table.summary-table th {
+    position: sticky;
+    top: 0;
+    background: var(--surface-2);
+    font-weight: 600;
+    z-index: 2;
+  }
+  table.summary-table tbody tr { cursor: pointer; }
+  table.summary-table tbody tr:hover { background: var(--surface-hover); }
+  .search-result-group {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 10px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .search-result-header {
+    padding: 7px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border-soft);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .search-result-row {
+    display: flex;
+    gap: 10px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border-soft);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    cursor: pointer;
+    align-items: baseline;
+  }
+  .search-result-row:last-child { border-bottom: none; }
+  .search-result-row:hover { background: var(--surface-hover); }
+  .search-result-row.sr-add { background: var(--add-bg); }
+  .search-result-row.sr-del { background: var(--del-bg); }
+  mark.search-hit {
+    background: #fff3b0;
+    color: #1f2328;
+    border-radius: 3px;
+    padding: 0 2px;
+    font-weight: 700;
+  }
+  .comment-count-badge.has-blocker {
+    background: var(--cat-blocker-bg);
+    color: var(--cat-blocker-fg);
+  }
+  .btn-chip-active {
+    background: var(--accent) !important;
+    color: #fff !important;
+    border-color: var(--accent) !important;
+  }
+  @keyframes flashLine {
+    0% { outline: 2px solid var(--accent); background: var(--accent-soft); }
+    100% { outline: 2px solid transparent; }
+  }
+  .flash-highlight { animation: flashLine 1.8s ease-out; }
   .form-field {
     display: flex;
     flex-direction: column;
@@ -1194,6 +1295,8 @@
       </div>
 
       <div class="topbar-group">
+        <button id="btn-content-search" class="btn btn-sm" type="button" title="Buscar texto en todos los documentos (Ctrl+Shift+F)">🔍 Buscar texto</button>
+        <button id="btn-status-summary" class="btn btn-sm" type="button" title="Ver resumen ejecutivo y semáforo de revisión">📊 Resumen</button>
         <button id="btn-open-comments" class="btn btn-sm" type="button">💬 Comentarios <span id="total-comments-badge" class="comment-count-badge">0</span></button>
         <button id="btn-refresh-feedback" class="btn btn-sm" type="button" title="Refrescar comentarios JSON de la carpeta feedback/">🔄 Refrescar</button>
         <button id="btn-save-feedback" class="btn btn-sm btn-success" type="button">💾 Guardar feedback</button>
@@ -1222,6 +1325,8 @@
             <button type="button" class="chip-btn" data-filter="modified">Modificados</button>
             <button type="button" class="chip-btn" data-filter="added">Añadidos</button>
             <button type="button" class="chip-btn" data-filter="deleted">Eliminados</button>
+            <button type="button" class="chip-btn" data-filter="has_comments">💬 Con comentarios</button>
+            <button type="button" class="chip-btn" data-filter="has_blockers">🔴 Bloqueantes</button>
             <button type="button" class="chip-btn" data-filter="all">Todos</button>
           </div>
           <div class="progress-wrap">
@@ -1249,6 +1354,8 @@
           <div class="topbar-group">
             <button id="btn-prev-change" class="btn btn-sm" type="button" title="Cambio anterior (Alt+↑)">↑ Anterior</button>
             <button id="btn-next-change" class="btn btn-sm" type="button" title="Siguiente cambio (Alt+↓)">↓ Siguiente</button>
+            <button id="btn-expand-all-comments" class="btn btn-sm" type="button" title="Expandir todos los comentarios">💬+ Expandir comentarios</button>
+            <button id="btn-collapse-all-comments" class="btn btn-sm" type="button" title="Contraer todos los comentarios">💬- Contraer comentarios</button>
             <button id="btn-add-file-comment" class="btn btn-sm" type="button">💬 Comentar archivo</button>
             <label class="toggle-label" style="font-weight:600;color:var(--text);">
               <input id="chk-file-reviewed" type="checkbox"> Revisado
@@ -1268,7 +1375,8 @@
           <button id="btn-close-drawer" class="btn btn-sm btn-icon" type="button">✕</button>
         </div>
         <div class="drawer-controls">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button id="btn-filter-my-comments" class="btn btn-sm" type="button" title="Ver solo mis comentarios">👤 Mis comentarios</button>
             <select id="filter-comment-author" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface);">
               <option value="all">Todos los autores</option>
             </select>
@@ -1284,7 +1392,8 @@
             <button id="btn-import-feedback" class="btn btn-sm" type="button">📥 Importar JSON (N)</button>
             <button id="btn-reload-feedback" class="btn btn-sm hidden" type="button">🔄 Recargar feedback/</button>
             <button id="btn-copy-md-summary" class="btn btn-sm" type="button">📋 Copiar resumen</button>
-            <button id="btn-toggle-all-threads" class="btn btn-sm" type="button">↕ Expandir/Colapsar hilos</button>
+            <button id="btn-drawer-expand-comments" class="btn btn-sm" type="button">💬+ Expandir todos</button>
+            <button id="btn-drawer-collapse-comments" class="btn btn-sm" type="button">💬- Contraer todos</button>
           </div>
           <label class="toggle-label">
             <input id="chk-export-all-authors" type="checkbox">
@@ -1337,6 +1446,61 @@
     <div class="modal-actions">
       <button id="btn-cancel-author" class="btn" type="button">Cancelar</button>
       <button id="btn-save-author" class="btn btn-primary" type="button">Guardar nombre</button>
+    </div>
+  </div>
+</div>
+
+<!-- Global Content Search Modal -->
+<div id="modal-content-search" class="modal-backdrop hidden">
+  <div class="modal-card modal-card-wide">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+      <h3 style="margin:0;">🔍 Buscar texto en todos los documentos</h3>
+      <button id="btn-close-content-search" class="btn btn-sm btn-icon" type="button">✕</button>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;">
+      <input id="content-search-input" class="search-input" style="flex:1;min-width:220px;" type="search" placeholder="Escribe un término (ej: RGPD, 72 horas, tarifa)...">
+      <label class="toggle-label" style="color:var(--text);">
+        <input id="chk-search-changed-only" type="checkbox">
+        Solo en líneas con cambios (+/-)
+      </label>
+    </div>
+    <div id="content-search-stats" style="font-size:12px;color:var(--text-muted);margin-top:8px;">Escribe al menos 2 caracteres para buscar.</div>
+    <div id="content-search-results" class="modal-scroll"></div>
+  </div>
+</div>
+
+<!-- Executive Status Summary Modal -->
+<div id="modal-status-summary" class="modal-backdrop hidden">
+  <div class="modal-card modal-card-wide">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+      <h3 style="margin:0;">📊 Resumen de Estado de Revisión (Semáforo)</h3>
+      <button id="btn-close-summary" class="btn btn-sm btn-icon" type="button">✕</button>
+    </div>
+    <div id="summary-kpi-grid" class="kpi-grid" style="margin-top:12px;"></div>
+    <div class="modal-scroll">
+      <table class="summary-table">
+        <thead>
+          <tr>
+            <th>Semáforo</th>
+            <th>Archivo</th>
+            <th>Estado doc</th>
+            <th>Revisado por</th>
+            <th>Bloq.</th>
+            <th>Dudas</th>
+            <th>Sug.</th>
+            <th>Aprob.</th>
+          </tr>
+        </thead>
+        <tbody id="summary-table-body"></tbody>
+      </table>
+    </div>
+    <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="btn-summary-csv" class="btn btn-sm btn-success" type="button">📥 Exportar CSV (Excel)</button>
+        <button id="btn-summary-copy-md" class="btn btn-sm" type="button">📋 Copiar acta Markdown</button>
+        <button id="btn-summary-download-md" class="btn btn-sm" type="button">📄 Descargar acta (.md)</button>
+      </div>
+      <button id="btn-close-summary-footer" class="btn btn-sm" type="button">Cerrar</button>
     </div>
   </div>
 </div>
@@ -3044,6 +3208,59 @@
       return jsonEntries;
     }
 
+    function searchContent(files, query, options) {
+      var opts = options || {};
+      var changedOnly = !!opts.changedOnly;
+      var qNorm = stripAccents(query || '');
+      if (!qNorm) {
+        return { query: query || '', totalFilesMatched: 0, totalMatches: 0, totalChangedMatches: 0, groups: [] };
+      }
+
+      var groups = [];
+      var totalMatches = 0;
+      var totalChangedMatches = 0;
+      var list = files || [];
+
+      for (var i = 0; i < list.length; i++) {
+        var f = list[i];
+        var ops = f.ops || [];
+        var matches = [];
+        var fChangedMatches = 0;
+        for (var j = 0; j < ops.length; j++) {
+          var op = ops[j];
+          if (changedOnly && op.type === 'equal') continue;
+          if (stripAccents(op.text).indexOf(qNorm) !== -1) {
+            if (op.type !== 'equal') fChangedMatches++;
+            matches.push({
+              type: op.type,
+              oldLine: op.oldLine,
+              newLine: op.newLine,
+              text: op.text
+            });
+          }
+        }
+        if (matches.length > 0) {
+          totalMatches += matches.length;
+          totalChangedMatches += fChangedMatches;
+          groups.push({
+            path: f.path,
+            status: f.status,
+            totalMatches: matches.length,
+            changedMatches: fChangedMatches,
+            matches: matches
+          });
+        }
+      }
+
+      return {
+        query: query || '',
+        totalFilesMatched: groups.length,
+        totalMatches: totalMatches,
+        totalChangedMatches: totalChangedMatches,
+        groups: groups
+      };
+    }
+
     return {
       normalizePath: normalizePath,
       stripAccents: stripAccents,
@@ -3053,6 +3270,7 @@
       isSupportedTextFile: isSupportedTextFile,
       classifyBundleEntries: classifyBundleEntries,
       computeComparison: computeComparison,
+      searchContent: searchContent,
       readFromDirectoryHandle: readFromDirectoryHandle,
       readFeedbackFromDirectoryHandle: readFeedbackFromDirectoryHandle,
       readFromWebkitEntry: readFromWebkitEntry,
@@ -3122,6 +3340,7 @@
         author: (options.initialAuthor || '').trim(),
         comments: [],
         reviewedPaths: new Set(),
+        reviewedByPath: Object.create(null),
         dirty: false,
         dirtyCount: 0,
         loadedFiles: []
@@ -3220,8 +3439,15 @@
 
       function toggleReviewed(path, forcedValue) {
         var val = typeof forcedValue === 'boolean' ? forcedValue : !state.reviewedPaths.has(path);
-        if (val) state.reviewedPaths.add(path);
-        else state.reviewedPaths.delete(path);
+        var revName = state.author || 'Usuario actual';
+        if (val) {
+          state.reviewedPaths.add(path);
+          if (!state.reviewedByPath[path]) state.reviewedByPath[path] = new Set();
+          state.reviewedByPath[path].add(revName);
+        } else {
+          state.reviewedPaths.delete(path);
+          if (state.reviewedByPath[path]) state.reviewedByPath[path].delete(revName);
+        }
         state.dirty = true;
         state.dirtyCount++;
         persistDraft();
@@ -3230,6 +3456,12 @@
 
       function isReviewed(path) {
         return state.reviewedPaths.has(path);
+      }
+
+      function getReviewersForPath(path) {
+        var set = state.reviewedByPath[path];
+        if (!set) return [];
+        return Array.from(set).sort(function (a, b) { return a.localeCompare(b, 'es'); });
       }
 
       function isDirty() {
@@ -3249,6 +3481,7 @@
       function clearAll() {
         state.comments = [];
         state.reviewedPaths = new Set();
+        state.reviewedByPath = Object.create(null);
         state.dirty = false;
         state.dirtyCount = 0;
         state.loadedFiles = [];
@@ -3334,9 +3567,13 @@
             state.loadedFiles.push(item.filename);
           }
           if (Array.isArray(data.reviewedPaths)) {
+            var reviewerName = String(data.reviewer || 'Anónimo').trim() || 'Anónimo';
             for (var r = 0; r < data.reviewedPaths.length; r++) {
               if (typeof data.reviewedPaths[r] === 'string') {
-                state.reviewedPaths.add(data.reviewedPaths[r]);
+                var rp = data.reviewedPaths[r];
+                state.reviewedPaths.add(rp);
+                if (!state.reviewedByPath[rp]) state.reviewedByPath[rp] = new Set();
+                state.reviewedByPath[rp].add(reviewerName);
               }
             }
           }
@@ -3421,6 +3658,70 @@
         return lines.join('\n');
       }
 
+      function buildStatusSummary(files, reportMeta) {
+        var fileList = files || [];
+        var rows = [];
+        var totals = {
+          totalFiles: fileList.length,
+          readyFiles: 0,
+          blockerFiles: 0,
+          questionFiles: 0,
+          suggestionFiles: 0,
+          totalComments: 0,
+          reviewedFilesCount: 0,
+          uniqueReviewers: []
+        };
+        var reviewerSet = Object.create(null);
+
+        for (var i = 0; i < fileList.length; i++) {
+          var f = fileList[i];
+          var fc = getComments({ file: f.path });
+          var counts = { blocker: 0, question: 0, suggestion: 0, approval: 0, total: fc.length };
+          for (var j = 0; j < fc.length; j++) {
+            var cat = fc[j].category;
+            if (Object.prototype.hasOwnProperty.call(counts, cat)) counts[cat]++;
+            if (fc[j].author) reviewerSet[fc[j].author] = true;
+          }
+          var reviewers = getReviewersForPath(f.path);
+          reviewers.forEach(function (rv) { reviewerSet[rv] = true; });
+          if (reviewers.length > 0 || isReviewed(f.path)) totals.reviewedFilesCount++;
+
+          var semaphore;
+          if (counts.blocker > 0) {
+            semaphore = { key: 'blocker', icon: '🔴', label: 'Bloqueante' };
+            totals.blockerFiles++;
+          } else if (counts.question > 0) {
+            semaphore = { key: 'question', icon: '🟣', label: 'Con dudas' };
+            totals.questionFiles++;
+          } else if (counts.suggestion > 0) {
+            semaphore = { key: 'suggestion', icon: '🟡', label: 'Con sugerencias' };
+            totals.suggestionFiles++;
+          } else {
+            semaphore = { key: 'ready', icon: '🟢', label: 'Listo' };
+            totals.readyFiles++;
+          }
+          totals.totalComments += counts.total;
+
+          rows.push({
+            path: f.path,
+            status: f.status,
+            additions: f.additions || 0,
+            deletions: f.deletions || 0,
+            reviewers: reviewers,
+            counts: counts,
+            semaphore: semaphore
+          });
+        }
+
+        totals.uniqueReviewers = Object.keys(reviewerSet).sort(function (a, b) { return a.localeCompare(b, 'es'); });
+        return {
+          generatedAt: new Date().toISOString(),
+          reportMeta: reportMeta || {},
+          totals: totals,
+          rows: rows
+        };
+      }
+
       return {
         setAuthor: setAuthor,
         getAuthor: getAuthor,
@@ -3429,6 +3730,7 @@
         deleteComment: deleteComment,
         toggleReviewed: toggleReviewed,
         isReviewed: isReviewed,
+        getReviewersForPath: getReviewersForPath,
         getReviewedPaths: function () { return Array.from(state.reviewedPaths); },
         isDirty: isDirty,
         getDirtyCount: getDirtyCount,
@@ -3440,8 +3742,80 @@
         getLoadedFiles: function () { return state.loadedFiles.slice(); },
         exportFeedbackJson: exportFeedbackJson,
         importFeedbackPayloads: importFeedbackPayloads,
-        exportMarkdownSummary: exportMarkdownSummary
+        exportMarkdownSummary: exportMarkdownSummary,
+        buildStatusSummary: buildStatusSummary
       };
+    }
+
+    function csvCell(val) {
+      var s = String(val == null ? '' : val);
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
+
+    function exportStatusSummaryCsv(summary) {
+      var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
+      var lines = [
+        ['Semáforo', 'Archivo', 'Estado Documento', 'Líneas +', 'Líneas -', 'Revisado por', 'Nº Revisores', 'Bloqueantes', 'Dudas', 'Sugerencias', 'Aprobados', 'Total Comentarios']
+          .map(csvCell).join(';')
+      ];
+      (summary.rows || []).forEach(function (r) {
+        lines.push([
+          r.semaphore.icon + ' ' + r.semaphore.label,
+          r.path,
+          statusMap[r.status] || r.status,
+          r.additions,
+          r.deletions,
+          r.reviewers.join(', '),
+          r.reviewers.length,
+          r.counts.blocker,
+          r.counts.question,
+          r.counts.suggestion,
+          r.counts.approval,
+          r.counts.total
+        ].map(csvCell).join(';'));
+      });
+      return '\uFEFF' + lines.join('\r\n');
+    }
+
+    function exportStatusSummaryMarkdown(summary, allComments) {
+      var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
+      var t = summary.totals;
+      var lines = [
+        '# Acta de Revisión Documental',
+        '',
+        '**Título:** ' + ((summary.reportMeta && summary.reportMeta.title) || 'Revisión de cambios'),
+        '**Fecha:** ' + String(summary.generatedAt || '').slice(0, 10),
+        '**Participantes:** ' + (t.uniqueReviewers.length ? t.uniqueReviewers.join(', ') : 'Sin participantes registrados'),
+        '**Resumen:** ' + t.totalFiles + ' archivos (' + t.readyFiles + ' listos, ' + t.blockerFiles + ' con bloqueantes, ' + t.questionFiles + ' con dudas, ' + t.suggestionFiles + ' con sugerencias) · ' + t.totalComments + ' comentarios totales.',
+        '',
+        '| Semáforo | Archivo | Estado | Revisado por | Bloq. | Dudas | Sug. | Aprob. |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |'
+      ];
+      (summary.rows || []).forEach(function (r) {
+        lines.push(
+          '| ' + r.semaphore.icon + ' ' + r.semaphore.label +
+          ' | `' + r.path + '`' +
+          ' | ' + (statusMap[r.status] || r.status) +
+          ' | ' + (r.reviewers.length ? r.reviewers.join(', ') : '—') +
+          ' | ' + r.counts.blocker +
+          ' | ' + r.counts.question +
+          ' | ' + r.counts.suggestion +
+          ' | ' + r.counts.approval + ' |'
+        );
+      });
+
+      var critical = (allComments || []).filter(function (c) {
+        return c.category === 'blocker' || c.category === 'question';
+      });
+      if (critical.length > 0) {
+        lines.push('', '## Puntos críticos abiertos (Bloqueantes y Dudas)', '');
+        critical.forEach(function (c) {
+          var badge = c.category === 'blocker' ? '🔴 Bloqueante' : '🟣 Duda';
+          var loc = c.lineNumber ? ' (L' + c.lineNumber + ')' : '';
+          lines.push('- **[' + badge + ']** `' + c.file + '`' + loc + ' — _' + c.author + '_: ' + c.text);
+        });
+      }
+      return lines.join('\n');
     }
 
     return {
@@ -3450,6 +3824,8 @@
       resolveInitialAuthor: resolveInitialAuthor,
       slugifyAuthor: slugifyAuthor,
       buildFeedbackFilename: buildFeedbackFilename,
+      exportStatusSummaryCsv: exportStatusSummaryCsv,
+      exportStatusSummaryMarkdown: exportStatusSummaryMarkdown,
       createManager: createManager
     };
   })();
@@ -3538,6 +3914,7 @@
       includeNonMd: false,
       filterStatus: 'changed',
       searchQuery: '',
+      onlyMyComments: false,
       expandedHunks: new Set(),
       expandedThreads: new Set(),
       openComposer: null, // { scope, side, lineNumber, blockIndex, excerpt }
@@ -3785,6 +4162,10 @@
         if (appState.filterStatus === 'modified') return f.status === 'modified';
         if (appState.filterStatus === 'added') return f.status === 'added';
         if (appState.filterStatus === 'deleted') return f.status === 'deleted';
+        if (appState.filterStatus === 'has_comments') return feedbackMgr.getComments({ file: f.path }).length > 0;
+        if (appState.filterStatus === 'has_blockers') {
+          return feedbackMgr.getComments({ file: f.path }).some(function (c) { return c.category === 'blocker'; });
+        }
         return true;
       });
     }
@@ -3868,11 +4249,13 @@
           sDel.textContent = '-' + file.deletions;
           metrics.appendChild(sDel);
         }
-        var cCount = feedbackMgr.getComments({ file: file.path }).length;
+        var fileCommentsForBadge = feedbackMgr.getComments({ file: file.path });
+        var cCount = fileCommentsForBadge.length;
         if (cCount > 0) {
+          var hasBlocker = fileCommentsForBadge.some(function (c) { return c.category === 'blocker'; });
           var cBadge = document.createElement('span');
-          cBadge.className = 'comment-count-badge';
-          cBadge.textContent = '💬 ' + cCount;
+          cBadge.className = 'comment-count-badge' + (hasBlocker ? ' has-blocker' : '');
+          cBadge.textContent = (hasBlocker ? '🔴 ' : '💬 ') + cCount;
           metrics.appendChild(cBadge);
         }
 
@@ -4352,6 +4735,8 @@
         };
         var threadKey = threadKeyForTarget(file.path, blkTarget);
         wrap.setAttribute('data-thread-key', threadKey);
+        wrap.setAttribute('data-line-ref', (blk.side === 'before' ? 'b:' : 'a:') + blk.startLine);
+        wrap.setAttribute('data-line-range', blk.startLine + ':' + blk.endLine);
 
         var toolbar = document.createElement('div');
         toolbar.className = 'md-block-toolbar';
@@ -4460,6 +4845,8 @@
       function appendOpRow(op) {
         var tr = document.createElement('tr');
         tr.className = 'diff-row ' + (op.type === 'insert' ? 'row-add change-anchor' : op.type === 'delete' ? 'row-del change-anchor' : '');
+        if (op.oldLine != null) tr.setAttribute('data-old-line', String(op.oldLine));
+        if (op.newLine != null) tr.setAttribute('data-new-line', String(op.newLine));
 
         var lineComments = commentsForUnifiedOp(fileComments, op);
         var targetSide = op.type === 'delete'
@@ -4588,6 +4975,8 @@
         var tr = document.createElement('tr');
         var isChanged = (pair.left && pair.left.type !== 'equal') || (pair.right && pair.right.type !== 'equal');
         tr.className = 'diff-row' + (isChanged ? ' change-anchor' : '');
+        if (pair.left && pair.left.oldLine != null) tr.setAttribute('data-old-line', String(pair.left.oldLine));
+        if (pair.right && pair.right.newLine != null) tr.setAttribute('data-new-line', String(pair.right.newLine));
 
         var leftC = pair.left ? commentsForLine(fileComments, 'before', pair.left.oldLine) : [];
         var rightC = pair.right ? commentsForLine(fileComments, 'after', pair.right.newLine) : [];
@@ -4724,11 +5113,25 @@
         authorSel.appendChild(opt);
       });
 
+      var myBtn = $('btn-filter-my-comments');
+      var me = feedbackMgr.getAuthor();
+      var myCount = me ? feedbackMgr.getComments().filter(function (c) {
+        return FolderLoader.stripAccents(c.author) === FolderLoader.stripAccents(me);
+      }).length : 0;
+      myBtn.textContent = '👤 Mis comentarios' + (me ? ' (' + myCount + ')' : '');
+      myBtn.classList.toggle('btn-chip-active', appState.onlyMyComments);
+      authorSel.disabled = appState.onlyMyComments;
+
       var catFilter = $('filter-comment-category').value || 'all';
       var list = feedbackMgr.getComments({
-        author: authorSel.value,
+        author: appState.onlyMyComments ? 'all' : authorSel.value,
         category: catFilter
       });
+      if (appState.onlyMyComments && me) {
+        list = list.filter(function (c) {
+          return FolderLoader.stripAccents(c.author) === FolderLoader.stripAccents(me);
+        });
+      }
 
       var container = $('drawer-comments-list');
       container.innerHTML = '';
@@ -5014,6 +5417,218 @@
     document.addEventListener('keydown', function (e) {
       if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); navigateChange(-1); }
       if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); navigateChange(1); }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        if (appState.comparison) { e.preventDefault(); openContentSearchModal(); }
+      }
+      if (e.key === 'Escape') {
+        $('modal-content-search').classList.add('hidden');
+        $('modal-status-summary').classList.add('hidden');
+        $('modal-snapshot').classList.add('hidden');
+        $('modal-author').classList.add('hidden');
+      }
+    });
+
+    // Global Content Search Modal
+    function highlightSearchTerm(text, query) {
+      var raw = String(text || '');
+      var q = String(query || '').trim();
+      if (!q) return MarkdownVisualDiff.escapeHtml(raw);
+      var qNorm = FolderLoader.stripAccents(q);
+      // Simple case-insensitive match first; fallback to accent-normalized char scan
+      var lowerRaw = raw.toLowerCase();
+      var lowerQ = q.toLowerCase();
+      var idx = lowerRaw.indexOf(lowerQ);
+      if (idx !== -1) {
+        var out = '';
+        var pos = 0;
+        while (idx !== -1) {
+          out += MarkdownVisualDiff.escapeHtml(raw.slice(pos, idx));
+          out += '<mark class="search-hit">' + MarkdownVisualDiff.escapeHtml(raw.slice(idx, idx + q.length)) + '</mark>';
+          pos = idx + q.length;
+          idx = lowerRaw.indexOf(lowerQ, pos);
+        }
+        return out + MarkdownVisualDiff.escapeHtml(raw.slice(pos));
+      }
+      if (FolderLoader.stripAccents(raw).indexOf(qNorm) !== -1) {
+        return '<mark class="search-hit">' + MarkdownVisualDiff.escapeHtml(raw) + '</mark>';
+      }
+      return MarkdownVisualDiff.escapeHtml(raw);
+    }
+
+    function renderContentSearchResults() {
+      var q = $('content-search-input').value.trim();
+      var changedOnly = $('chk-search-changed-only').checked;
+      var statsEl = $('content-search-stats');
+      var resEl = $('content-search-results');
+      resEl.innerHTML = '';
+
+      if (!appState.comparison || q.length < 2) {
+        statsEl.textContent = 'Escribe al menos 2 caracteres para buscar en todos los documentos.';
+        return;
+      }
+
+      var result = FolderLoader.searchContent(appState.comparison.files, q, { changedOnly: changedOnly });
+      statsEl.textContent = result.totalMatches + ' coincidencias en ' + result.totalFilesMatched + ' archivos (' + result.totalChangedMatches + ' en líneas modificadas).';
+
+      if (result.groups.length === 0) {
+        resEl.innerHTML = '<div class="empty-state" style="padding:28px;">No se encontraron coincidencias para "' + MarkdownVisualDiff.escapeHtml(q) + '".</div>';
+        return;
+      }
+
+      var statusLabels = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
+
+      result.groups.forEach(function (grp) {
+        var card = document.createElement('div');
+        card.className = 'search-result-group';
+        var hdr = document.createElement('div');
+        hdr.className = 'search-result-header';
+        hdr.innerHTML = '<span>📄 ' + MarkdownVisualDiff.escapeHtml(grp.path) + ' <span style="font-weight:400;color:var(--text-muted);">(' + (statusLabels[grp.status] || grp.status) + ')</span></span>' +
+          '<span>' + grp.totalMatches + (grp.changedMatches ? ' · ' + grp.changedMatches + ' con cambios' : '') + '</span>';
+        card.appendChild(hdr);
+
+        grp.matches.slice(0, 40).forEach(function (m) {
+          var row = document.createElement('div');
+          row.className = 'search-result-row' + (m.type === 'insert' ? ' sr-add' : m.type === 'delete' ? ' sr-del' : '');
+          var lnLabel = m.newLine != null ? 'L' + m.newLine : 'L' + m.oldLine;
+          var sign = m.type === 'insert' ? '+' : m.type === 'delete' ? '-' : ' ';
+          row.innerHTML =
+            '<span style="min-width:46px;color:var(--text-subtle);">' + lnLabel + ' ' + sign + '</span>' +
+            '<span style="flex:1;white-space:pre-wrap;word-break:break-word;">' + highlightSearchTerm(m.text, q) + '</span>';
+
+          row.addEventListener('click', function () {
+            $('modal-content-search').classList.add('hidden');
+            appState.activePath = grp.path;
+            // Expand collapsed hunk if needed
+            var targetF = appState.comparison.files.find(function (f) { return f.path === grp.path; });
+            if (targetF && !appState.fullContext) {
+              targetF.hunks.forEach(function (h) {
+                if (h.type === 'collapsed' && h.ops.some(function (o) {
+                  return (m.newLine != null && o.newLine === m.newLine) || (m.oldLine != null && o.oldLine === m.oldLine);
+                })) {
+                  appState.expandedHunks.add(grp.path + ':' + h.id);
+                }
+              });
+              targetF.splitHunks.forEach(function (h) {
+                if (h.type === 'collapsed' && h.rows.some(function (r) {
+                  return (m.newLine != null && r.right && r.right.newLine === m.newLine) || (m.oldLine != null && r.left && r.left.oldLine === m.oldLine);
+                })) {
+                  appState.expandedHunks.add(grp.path + ':' + h.id);
+                }
+              });
+            }
+            renderSidebar();
+            renderActiveFile();
+            setTimeout(function () {
+              var sel = m.newLine != null
+                ? '#diff-scroll tr[data-new-line="' + m.newLine + '"]'
+                : '#diff-scroll tr[data-old-line="' + m.oldLine + '"]';
+              var el = document.querySelector(sel);
+              if (!el) {
+                var targetLn = m.newLine != null ? m.newLine : m.oldLine;
+                var blks = Array.from(document.querySelectorAll('#diff-scroll .md-block-wrap[data-line-range]'));
+                el = blks.find(function (b) {
+                  var parts = b.getAttribute('data-line-range').split(':');
+                  return targetLn >= Number(parts[0]) && targetLn <= Number(parts[1]);
+                });
+              }
+              if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                el.classList.remove('flash-highlight');
+                void el.offsetWidth;
+                el.classList.add('flash-highlight');
+              }
+            }, 30);
+          });
+          card.appendChild(row);
+        });
+        resEl.appendChild(card);
+      });
+    }
+
+    function openContentSearchModal() {
+      $('modal-content-search').classList.remove('hidden');
+      renderContentSearchResults();
+      setTimeout(function () { $('content-search-input').focus(); $('content-search-input').select(); }, 30);
+    }
+
+    $('btn-content-search').addEventListener('click', openContentSearchModal);
+    $('btn-close-content-search').addEventListener('click', function () { $('modal-content-search').classList.add('hidden'); });
+    $('content-search-input').addEventListener('input', renderContentSearchResults);
+    $('chk-search-changed-only').addEventListener('change', renderContentSearchResults);
+
+    // Status Summary Modal (Traffic light + CSV / Markdown export)
+    var lastSummaryData = null;
+    function openStatusSummaryModal() {
+      if (!appState.comparison) return;
+      lastSummaryData = feedbackMgr.buildStatusSummary(appState.comparison.files, appState.reportMeta || {});
+      var t = lastSummaryData.totals;
+
+      $('summary-kpi-grid').innerHTML =
+        '<div class="kpi-card"><div class="kpi-value">' + t.totalFiles + '</div><div class="kpi-label">Documentos totales</div></div>' +
+        '<div class="kpi-card"><div class="kpi-value" style="color:var(--add-text);">🟢 ' + t.readyFiles + '</div><div class="kpi-label">Listos (sin bloqueantes/dudas)</div></div>' +
+        '<div class="kpi-card"><div class="kpi-value" style="color:var(--del-text);">🔴 ' + t.blockerFiles + '</div><div class="kpi-label">Con bloqueantes</div></div>' +
+        '<div class="kpi-card"><div class="kpi-value">💬 ' + t.totalComments + '</div><div class="kpi-label">' + t.uniqueReviewers.length + ' participante(s)</div></div>';
+
+      var tbody = $('summary-table-body');
+      tbody.innerHTML = '';
+      var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
+
+      lastSummaryData.rows.forEach(function (r) {
+        var tr = document.createElement('tr');
+        tr.title = 'Clic para abrir ' + r.path;
+        tr.innerHTML =
+          '<td><strong>' + r.semaphore.icon + ' ' + r.semaphore.label + '</strong></td>' +
+          '<td style="font-family:var(--font-mono);font-size:12px;">' + MarkdownVisualDiff.escapeHtml(r.path) + '</td>' +
+          '<td>' + (statusMap[r.status] || r.status) + '</td>' +
+          '<td>' + (r.reviewers.length ? MarkdownVisualDiff.escapeHtml(r.reviewers.join(', ')) : '<span style="color:var(--text-subtle);">Pendiente</span>') + '</td>' +
+          '<td>' + (r.counts.blocker ? '<span class="cat-badge cat-blocker">' + r.counts.blocker + '</span>' : '0') + '</td>' +
+          '<td>' + (r.counts.question ? '<span class="cat-badge cat-question">' + r.counts.question + '</span>' : '0') + '</td>' +
+          '<td>' + r.counts.suggestion + '</td>' +
+          '<td>' + r.counts.approval + '</td>';
+
+        tr.addEventListener('click', function () {
+          $('modal-status-summary').classList.add('hidden');
+          appState.activePath = r.path;
+          renderSidebar();
+          renderActiveFile();
+        });
+        tbody.appendChild(tr);
+      });
+
+      $('modal-status-summary').classList.remove('hidden');
+    }
+
+    $('btn-status-summary').addEventListener('click', openStatusSummaryModal);
+    $('btn-close-summary').addEventListener('click', function () { $('modal-status-summary').classList.add('hidden'); });
+    $('btn-close-summary-footer').addEventListener('click', function () { $('modal-status-summary').classList.add('hidden'); });
+
+    $('btn-summary-csv').addEventListener('click', function () {
+      if (!lastSummaryData) return;
+      var csv = FeedbackManager.exportStatusSummaryCsv(lastSummaryData);
+      var dateStr = new Date().toISOString().slice(0, 10);
+      downloadTextFile('resumen_revision_' + dateStr + '.csv', csv, 'text/csv;charset=utf-8');
+      showToast('Resumen CSV exportado para Excel.');
+    });
+
+    $('btn-summary-copy-md').addEventListener('click', function () {
+      if (!lastSummaryData) return;
+      var md = FeedbackManager.exportStatusSummaryMarkdown(lastSummaryData, feedbackMgr.getComments());
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(md).then(function () {
+          showToast('Acta de revisión copiada en Markdown.');
+        }).catch(function () {
+          downloadTextFile('acta_revision.md', md, 'text/markdown;charset=utf-8');
+        });
+      } else {
+        downloadTextFile('acta_revision.md', md, 'text/markdown;charset=utf-8');
+      }
+    });
+
+    $('btn-summary-download-md').addEventListener('click', function () {
+      if (!lastSummaryData) return;
+      var md = FeedbackManager.exportStatusSummaryMarkdown(lastSummaryData, feedbackMgr.getComments());
+      var dateStr = new Date().toISOString().slice(0, 10);
+      downloadTextFile('acta_revision_' + dateStr + '.md', md, 'text/markdown;charset=utf-8');
     });
 
     // Comments drawer & Import/Export
@@ -5023,6 +5638,17 @@
     });
     $('btn-close-drawer').addEventListener('click', function () {
       $('comments-drawer').classList.add('hidden');
+    });
+    $('btn-filter-my-comments').addEventListener('click', function () {
+      if (!appState.onlyMyComments && !feedbackMgr.getAuthor()) {
+        ensureAuthorName(function () {
+          appState.onlyMyComments = true;
+          renderDrawerComments();
+        });
+        return;
+      }
+      appState.onlyMyComments = !appState.onlyMyComments;
+      renderDrawerComments();
     });
     $('filter-comment-author').addEventListener('change', renderDrawerComments);
     $('filter-comment-category').addEventListener('change', renderDrawerComments);
@@ -5052,34 +5678,69 @@
     $('btn-reload-feedback').addEventListener('click', function () {
       refreshFeedbackFromDisk({ silentIfNoChanges: false });
     });
-    $('btn-toggle-all-threads').addEventListener('click', function () {
+    function expandAllCommentsForActiveFile() {
       if (!appState.activePath) return;
-      var hasOpen = Array.from(appState.expandedThreads).some(function (k) {
-        return k.indexOf(':' + appState.activePath) !== -1;
+      var path = appState.activePath;
+      var activeComments = feedbackMgr.getComments({ file: path });
+      activeComments.forEach(function (c) {
+        appState.expandedThreads.add(threadKeyForTarget(path, c));
+        if (c.lineNumber) {
+          appState.expandedThreads.add('line:' + path + ':before:' + c.lineNumber);
+          appState.expandedThreads.add('line:' + path + ':after:' + c.lineNumber);
+        }
       });
-      if (hasOpen) {
-        Array.from(appState.expandedThreads).forEach(function (k) {
-          if (k.indexOf(':' + appState.activePath) !== -1) appState.expandedThreads.delete(k);
-        });
-      } else {
-        var activeComments = feedbackMgr.getComments({ file: appState.activePath });
-        activeComments.forEach(function (c) {
-          appState.expandedThreads.add(threadKeyForTarget(appState.activePath, c));
-          if (c.lineNumber) {
-            appState.expandedThreads.add('line:' + appState.activePath + ':' + (c.side || 'after') + ':' + c.lineNumber);
-          }
-        });
-        var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
-        if (activeF && activeF.isMarkdown) {
+      var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === path; });
+      if (activeF) {
+        if (!appState.fullContext) {
+          activeF.hunks.forEach(function (h) {
+            if (h.type === 'collapsed' && h.ops.some(function (o) { return commentsForUnifiedOp(activeComments, o).length > 0; })) {
+              appState.expandedHunks.add(path + ':' + h.id);
+            }
+          });
+          activeF.splitHunks.forEach(function (h) {
+            if (h.type === 'collapsed' && h.rows.some(function (r) {
+              return (r.left && commentsForLine(activeComments, 'before', r.left.oldLine).length > 0) ||
+                     (r.right && commentsForLine(activeComments, 'after', r.right.newLine).length > 0);
+            })) {
+              appState.expandedHunks.add(path + ':' + h.id);
+            }
+          });
+        }
+        if (activeF.isMarkdown) {
           var blks = MarkdownVisualDiff.diffMarkdownBlocks(activeF.oldText, activeF.newText);
           var mappedAll = mapCommentsToBlocks(blks, activeComments);
           Object.keys(mappedAll).forEach(function (bIdx) {
-            if (mappedAll[bIdx].length > 0) appState.expandedThreads.add('blk:' + appState.activePath + ':' + bIdx);
+            if (mappedAll[bIdx].length > 0) appState.expandedThreads.add('blk:' + path + ':' + bIdx);
           });
+          if (!appState.fullContext) {
+            MarkdownVisualDiff.buildVisualHunks(blks, 1).forEach(function (vh) {
+              if (vh.type === 'collapsed' && vh.blocks.some(function (b) { return mappedAll[b.blockIndex] && mappedAll[b.blockIndex].length > 0; })) {
+                appState.expandedHunks.add(path + ':' + vh.id);
+              }
+            });
+          }
         }
       }
       renderActiveFilePreservingScroll();
-    });
+    }
+
+    function collapseAllCommentsForActiveFile() {
+      if (!appState.activePath) return;
+      var path = appState.activePath;
+      Array.from(appState.expandedThreads).forEach(function (k) {
+        if (k === 'file:' + path || k.indexOf('blk:' + path + ':') === 0 || k.indexOf('line:' + path + ':') === 0) {
+          appState.expandedThreads.delete(k);
+        }
+      });
+      appState.openComposer = null;
+      appState.editingCommentId = null;
+      renderActiveFilePreservingScroll();
+    }
+
+    $('btn-expand-all-comments').addEventListener('click', expandAllCommentsForActiveFile);
+    $('btn-collapse-all-comments').addEventListener('click', collapseAllCommentsForActiveFile);
+    $('btn-drawer-expand-comments').addEventListener('click', expandAllCommentsForActiveFile);
+    $('btn-drawer-collapse-comments').addEventListener('click', collapseAllCommentsForActiveFile);
 
     $('btn-copy-md-summary').addEventListener('click', function () {
       var md = feedbackMgr.exportMarkdownSummary({ reportMeta: appState.reportMeta || {} });
