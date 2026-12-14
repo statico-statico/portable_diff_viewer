@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "1.0",
+  "exportedAt": "2026-12-14T11:30:00.000Z",
+  "reviewer": "María López",
+  "reportMeta": {
+    "title": "Revisión Documentación Corporativa 2026"
+  },
+  "summary": {
+    "totalFiles": 5,
+    "reviewedFiles": 2,
+    "totalComments": 3,
+    "byCategory": {
+      "suggestion": 1,
+      "question": 1,
+      "blocker": 1,
+      "approval": 0
+    }
+  },
+  "reviewedPaths": [
+    "politica-vacaciones.md",
+    "tarifas-2026.md"
+  ],
+  "comments": [
+    {
+      "id": "cmt_sample_maria_1",
+      "file": "politica-vacaciones.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 11,
+      "blockIndex": null,
+      "excerpt": "- Las solicitudes de más de 5 días consecutivos deben enviarse con **10 días hábiles** de antelación.",
+      "category": "suggestion",
+      "author": "María López",
+      "text": "Conviene aclarar si los 10 días hábiles aplican también en periodo de verano (julio y agosto).",
+      "createdAt": "2026-12-14T11:15:00.000Z",
+      "updatedAt": "2026-12-14T11:15:00.000Z"
+    },
+    {
+      "id": "cmt_sample_maria_2",
+      "file": "politica-vacaciones.md",
+      "scope": "block",
+      "side": "after",
+      "lineNumber": 17,
+      "blockIndex": 6,
+      "excerpt": "| Colectivo | Días base | Antelación mínima | Aprobador principal |",
+      "category": "blocker",
+      "author": "María López",
+      "text": "Falta la fila de Soporte Técnico en la tabla nueva. ¿Se ha eliminado a propósito o debe mantenerse con 23 días?",
+      "createdAt": "2026-12-14T11:20:00.000Z",
+      "updatedAt": "2026-12-14T11:22:00.000Z"
+    },
+    {
+      "id": "cmt_sample_maria_3",
+      "file": "guias/onboarding-clientes.md",
+      "scope": "file",
+      "side": null,
+      "lineNumber": null,
+      "blockIndex": null,
+      "excerpt": "",
+      "category": "question",
+      "author": "María López",
+      "text": "¿El nuevo plazo de 72 horas para el enlace de activación ya está soportado por el equipo de IT?",
+      "createdAt": "2026-12-14T11:28:00.000Z",
+      "updatedAt": "2026-12-14T11:28:00.000Z"
+    }
+  ]
+}

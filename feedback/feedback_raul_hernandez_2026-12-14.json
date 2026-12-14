@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0",
+  "exportedAt": "2026-12-14T18:31:38.199Z",
+  "reviewer": "Raúl Hernández",
+  "reportMeta": {
+    "title": "Revisión de cambios"
+  },
+  "summary": {
+    "totalFiles": 5,
+    "reviewedFiles": 2,
+    "totalComments": 1,
+    "byCategory": {
+      "suggestion": 1,
+      "question": 0,
+      "blocker": 0,
+      "approval": 0
+    }
+  },
+  "reviewedPaths": [
+    "politica-vacaciones.md",
+    "tarifas-2026.md"
+  ],
+  "comments": [
+    {
+      "id": "cmt_1797272641799_8j8za",
+      "file": "guias/onboarding-clientes.md",
+      "scope": "line",
+      "side": "before",
+      "lineNumber": 4,
+      "blockIndex": null,
+      "excerpt": "",
+      "category": "suggestion",
+      "author": "Raúl Hernández",
+      "text": "Nooo!",
+      "createdAt": "2026-12-14T18:24:01.799Z",
+      "updatedAt": "2026-12-14T18:24:01.799Z"
+    }
+  ]
+}

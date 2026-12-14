@@ -1,0 +1,568 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROJECT_DIR = path.resolve(__dirname, '..');
+const HTML_PATH = path.join(PROJECT_DIR, 'comparador.html');
+
+function createMemoryStorage() {
+  const store = new Map();
+  return {
+    getItem(k) { return store.has(k) ? store.get(k) : null; },
+    setItem(k, v) { store.set(k, String(v)); },
+    removeItem(k) { store.delete(k); },
+    clear() { store.clear(); }
+  };
+}
+
+function loadComparadorApi() {
+  const html = fs.readFileSync(HTML_PATH, 'utf8');
+  const scriptMatches = [...html.matchAll(/<script(?![^>]*type="application\/json")[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scriptMatches.length >= 1, 'Debe existir el script principal en comparador.html');
+  const jsCode = scriptMatches[scriptMatches.length - 1][1];
+
+  const context = {
+    window: {},
+    URLSearchParams,
+    Set,
+    Map,
+    Int32Array,
+    Uint8Array,
+    Math,
+    Date,
+    JSON,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    console
+  };
+  context.window = context;
+  context.globalThis = context;
+
+  vm.createContext(context);
+  vm.runInContext(jsCode, context, { filename: 'comparador.inline.js' });
+
+  assert.ok(context.__COMPARADOR_API__, '__COMPARADOR_API__ debe exponerse para tests');
+  return { api: context.__COMPARADOR_API__, rawHtml: html };
+}
+
+const { api, rawHtml } = loadComparadorApi();
+const { DiffEngine, MarkdownVisualDiff, FolderLoader, FeedbackManager, SnapshotExporter } = api;
+
+const toHost = (v) => JSON.parse(JSON.stringify(v));
+
+test('DiffEngine: archivos idénticos y vacíos', () => {
+  assert.deepEqual(toHost(DiffEngine.diffLines('', '')), []);
+
+  const eq = DiffEngine.diffLines('uno\ndos\n', 'uno\ndos\n');
+  assert.equal(eq.length, 2);
+  assert.ok(eq.every((o) => o.type === 'equal'));
+
+  const added = DiffEngine.diffLines('', 'hola\nmundo\n');
+  assert.equal(added.filter((o) => o.type === 'insert').length, 2);
+
+  const deleted = DiffEngine.diffLines('hola\nmundo\n', '');
+  assert.equal(deleted.filter((o) => o.type === 'delete').length, 2);
+});
+
+test('DiffEngine: inserciones, eliminaciones, CRLF vs LF e ignorar espacios', () => {
+  const oldTxt = 'linea 1\r\n  linea   2 \r\nlinea 3\r\n';
+  const newTxt = 'linea 1\nlinea 2\nlinea nueva\n';
+
+  const strict = DiffEngine.diffLines(oldTxt, newTxt, { ignoreWhitespace: false });
+  assert.equal(strict.filter((o) => o.type === 'delete').length, 2);
+  assert.equal(strict.filter((o) => o.type === 'insert').length, 2);
+
+  const ignoreWs = DiffEngine.diffLines(oldTxt, newTxt, { ignoreWhitespace: true });
+  assert.equal(ignoreWs.filter((o) => o.type === 'equal').length, 2);
+  assert.equal(ignoreWs.filter((o) => o.type === 'delete').length, 1);
+  assert.equal(ignoreWs.filter((o) => o.type === 'insert').length, 1);
+});
+
+test('DiffEngine: rendimiento con archivos grandes y fallback MAX_D', () => {
+  const base = Array.from({ length: 1600 }, (_, i) => `Línea estable número ${i + 1}`);
+  const modified = base.slice();
+  modified[500] = 'Línea editada 501';
+  modified.splice(1000, 0, 'Línea intercalada');
+
+  const t0 = Date.now();
+  const ops = DiffEngine.diffLines(base.join('\n'), modified.join('\n'));
+  const elapsed = Date.now() - t0;
+
+  assert.ok(elapsed < 1000, `Diff grande tardó demasiado: ${elapsed}ms`);
+  assert.equal(ops.filter((o) => o.type === 'insert').length, 2);
+  assert.equal(ops.filter((o) => o.type === 'delete').length, 1);
+
+  // Extreme divergence > MAX_D triggers fallback without throwing
+  const bigA = Array.from({ length: 4500 }, (_, i) => `A_${i}`).join('\n');
+  const bigB = Array.from({ length: 4500 }, (_, i) => `B_${i}`).join('\n');
+  const bigOps = DiffEngine.diffLines(bigA, bigB);
+  assert.ok(bigOps.length > 0);
+});
+
+test('DiffEngine: wordDiff en español (tildes, ñ) y umbral de similitud', () => {
+  const wd = DiffEngine.wordDiff(
+    'La política de años anteriores expiraba en enero.',
+    'La normativa de años anteriores expirará en marzo.'
+  );
+  assert.ok(wd.similarity >= 0.35);
+  assert.ok(wd.oldParts.some((p) => p.changed && p.text.includes('política')));
+  assert.ok(wd.newParts.some((p) => p.changed && p.text.includes('normativa')));
+
+  const ops = DiffEngine.annotateWordDiffs([
+    { type: 'delete', oldLine: 1, newLine: null, text: 'Completamente distinto uno dos tres' },
+    { type: 'insert', oldLine: null, newLine: 1, text: 'Otro texto nada relacionado cuatro cinco' }
+  ]);
+  assert.equal(ops[0].wordParts, undefined, 'No debe emparejar líneas sin similitud suficiente');
+});
+
+test('DiffEngine: buildHunks colapsa contexto largo y buildSplitRows alinea pares', () => {
+  const linesA = Array.from({ length: 20 }, (_, i) => `Línea estable número ${i + 1}`);
+  const linesB = linesA.slice();
+  linesB[10] = 'Línea modificada número 11';
+
+  const ops = DiffEngine.annotateWordDiffs(DiffEngine.diffLines(linesA.join('\n'), linesB.join('\n')));
+  const hunks = DiffEngine.buildHunks(ops, 3);
+  assert.ok(hunks.some((h) => h.type === 'collapsed' && h.count > 0));
+
+  const split = DiffEngine.buildSplitRows(ops);
+  const modRow = split.find((r) => r.left && r.left.type === 'delete' && r.right && r.right.type === 'insert');
+  assert.ok(modRow, 'Debe alinear línea eliminada e insertada en la misma fila lado a lado');
+});
+
+test('FolderLoader: detección automática de carpeta única (antes/, despues/, feedback/) y filtros', () => {
+  const entries = [
+    { relativePath: 'revision_q1/comparador.html', text: '<html></html>' },
+    { relativePath: 'revision_q1/Antes/doc.md', text: '# Viejo' },
+    { relativePath: 'revision_q1/Después/doc.md', text: '# Nuevo' },
+    { relativePath: 'revision_q1/Antes/notas.txt', text: 'nota 1' },
+    { relativePath: 'revision_q1/Después/notas.txt', text: 'nota 2' },
+    { relativePath: 'revision_q1/Antes/imagen.png', text: 'binary' },
+    { relativePath: 'revision_q1/Antes/.git/config', text: 'ignored' },
+    { relativePath: 'revision_q1/Antes/bin.dat', text: 'abc\u0000def' },
+    { relativePath: 'revision_q1/feedback/ana.json', text: '{"comments":[]}' },
+    { relativePath: 'revision_q1/feedback/luis.json', text: '{"comments":[]}' }
+  ];
+
+  const bundle = FolderLoader.classifyBundleEntries(entries);
+  assert.equal(bundle.rootName, 'revision_q1');
+  assert.equal(bundle.beforeMap['doc.md'], '# Viejo');
+  assert.equal(bundle.afterMap['doc.md'], '# Nuevo');
+  assert.equal(bundle.beforeMap['imagen.png'], undefined);
+  assert.equal(bundle.beforeMap['.git/config'], undefined);
+  assert.equal(bundle.beforeMap['bin.dat'], undefined);
+  assert.equal(bundle.feedbackJsonEntries.length, 2);
+
+  const mdOnly = FolderLoader.computeComparison(bundle.beforeMap, bundle.afterMap, { includeNonMd: false });
+  assert.equal(mdOnly.files.length, 1);
+  assert.equal(mdOnly.files[0].path, 'doc.md');
+
+  const withTxt = FolderLoader.computeComparison(bundle.beforeMap, bundle.afterMap, { includeNonMd: true });
+  assert.equal(withTxt.files.length, 2);
+});
+
+test('MarkdownVisualDiff: renderizado de tablas GFM, listas y protección XSS', () => {
+  const oldMd = [
+    '# Título',
+    '',
+    '| Rol | Días |',
+    '| --- | --- |',
+    '| Ventas | 22 |',
+    '| Soporte | 23 |'
+  ].join('\n');
+
+  const newMd = [
+    '# Título actualizado',
+    '',
+    '| Rol | Días |',
+    '| --- | --- |',
+    '| Ventas | 23 |',
+    '| Dirección | 25 |'
+  ].join('\n');
+
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(oldMd, newMd);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].status, 'modified');
+  assert.ok(blocks[0].html.includes('<ins class="md-ins">'));
+  assert.equal(blocks[1].type, 'table');
+  assert.equal(blocks[1].status, 'modified');
+  assert.ok(blocks[1].html.includes('tbl-cell-mod'));
+  assert.ok(blocks[1].html.includes('tbl-row-del'));
+  assert.ok(blocks[1].html.includes('tbl-row-add'));
+
+  // XSS tests
+  const xssMd = 'Hola <script>alert(1)</script> y [peligro](javascript:alert(2))';
+  const rendered = MarkdownVisualDiff.renderInlineMarkdown(xssMd);
+  assert.ok(!rendered.includes('<script>'));
+  assert.ok(rendered.includes('&lt;script&gt;'));
+  assert.ok(!rendered.includes('javascript:'));
+});
+
+test('SnapshotExporter: round-trip seguro con </script> y patrones $$ en Markdown', () => {
+  const trickyMd = 'Ejemplo:\n```html\n<script>alert("xss")</script>\n```\nPrecio: $$100 $& $1 <!-- comentario -->';
+  const snap = {
+    schemaVersion: '1.0',
+    generatedAt: '2026-12-14T12:00:00.000Z',
+    reportMeta: { title: 'Test Snapshot', note: 'Nota' },
+    beforeLabel: 'antes',
+    afterLabel: 'despues',
+    beforeMap: { 'tricky.md': 'antes' },
+    afterMap: { 'tricky.md': trickyMd },
+    feedback: { schemaVersion: '1.0', comments: [{ id: 'c1', text: '</script>$$' }] }
+  };
+
+  const exportedHtml = SnapshotExporter.buildSnapshotHtml(rawHtml, snap);
+  // Ensure the embedded script tag is not prematurely closed by </script> inside JSON
+  const match = exportedHtml.match(/<script id="embedded-diff-data" type="application\/json">([\s\S]*?)<\/script>/i);
+  assert.ok(match, 'La etiqueta embedded-diff-data debe existir intacta');
+  assert.ok(!match[1].includes('</script>'), 'No debe quedar </script> sin escapar dentro del JSON embebido');
+
+  const recovered = SnapshotExporter.parseEmbeddedSnapshotFromHtml(exportedHtml);
+  assert.equal(recovered.afterMap['tricky.md'], trickyMd);
+  assert.equal(recovered.feedback.comments[0].text, '</script>$$');
+});
+
+test('FeedbackManager: resolución de autor (#user / ?user / storage), nombre de archivo, estado sin guardar y fusión N-JSON', () => {
+  const storage = createMemoryStorage();
+  assert.deepEqual(
+    toHost(FeedbackManager.resolveInitialAuthor({ hash: '#user=Mar%C3%ADa_L%C3%B3pez', search: '?user=Otro' }, storage)),
+    { author: 'María_López', source: 'url-param' }
+  );
+  assert.deepEqual(
+    toHost(FeedbackManager.resolveInitialAuthor({ hash: '', search: '?user=Carlos' }, storage)),
+    { author: 'Carlos', source: 'url-param' }
+  );
+  storage.setItem(FeedbackManager.AUTHOR_STORAGE_KEY, 'Guardado Local');
+  assert.deepEqual(
+    toHost(FeedbackManager.resolveInitialAuthor({ hash: '', search: '' }, storage)),
+    { author: 'Guardado Local', source: 'stored' }
+  );
+
+  assert.equal(
+    FeedbackManager.buildFeedbackFilename('María López', new Date('2026-12-14T10:00:00Z')),
+    'feedback_maria_lopez_2026-12-14.json'
+  );
+  assert.equal(
+    FeedbackManager.buildFeedbackFilename('', new Date('2026-12-14T10:00:00Z')),
+    'feedback_anonimo_2026-12-14.json'
+  );
+
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Ana Gómez', storage });
+  assert.equal(mgr.isDirty(), false);
+
+  // Import N JSONs does NOT mark dirty
+  const res = mgr.importFeedbackPayloads([
+    {
+      filename: 'f1.json',
+      data: JSON.stringify({
+        schemaVersion: '1.0',
+        reviewer: 'María',
+        reviewedPaths: ['a.md'],
+        comments: [
+          { id: 'c1', file: 'a.md', category: 'question', author: 'María', text: 'v1', updatedAt: '2026-12-14T09:00:00Z' }
+        ]
+      })
+    },
+    {
+      filename: 'f2.json',
+      data: JSON.stringify({
+        schemaVersion: '1.0',
+        reviewer: 'María',
+        comments: [
+          { id: 'c1', file: 'a.md', category: 'question', author: 'María', text: 'v2 editado', updatedAt: '2026-12-14T10:00:00Z' },
+          { id: 'c2', file: 'b.md', category: 'approval', author: 'Carlos', text: 'ok', updatedAt: '2026-12-14T10:05:00Z' }
+        ]
+      })
+    },
+    { filename: 'broken.json', data: '{not valid json' }
+  ]);
+
+  assert.equal(res.importedFiles, 2);
+  assert.equal(res.skippedInvalid, 1);
+  assert.equal(res.addedComments, 2);
+  assert.equal(res.updatedComments, 1);
+  assert.equal(mgr.getComments().length, 2);
+  assert.equal(mgr.getComments({ file: 'a.md' })[0].text, 'v2 editado');
+  assert.equal(mgr.isDirty(), false, 'Importar feedback de otros no debe marcar sin guardar');
+
+  // Adding a user comment marks dirty
+  const added = mgr.addComment({
+    file: 'a.md',
+    scope: 'line',
+    side: 'after',
+    lineNumber: 5,
+    excerpt: 'Texto ejemplo',
+    category: 'blocker',
+    text: 'Revisar cifra'
+  });
+  assert.equal(mgr.isDirty(), true);
+  assert.equal(mgr.getDirtyCount(), 1);
+
+  // Exporting onlyCurrentAuthor keeps only Ana's comment
+  const mineOnly = mgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 3 });
+  assert.equal(mineOnly.schemaVersion, '1.0');
+  assert.equal(mineOnly.comments.length, 1);
+  assert.equal(mineOnly.comments[0].author, 'Ana Gómez');
+  assert.equal(mineOnly.summary.byCategory.blocker, 1);
+
+  mgr.updateComment(added.id, { text: 'Revisar cifra urgente', category: 'suggestion' });
+  assert.equal(mgr.getComments({ file: 'a.md' }).find((c) => c.id === added.id).text, 'Revisar cifra urgente');
+
+  const mdSum = mgr.exportMarkdownSummary({ reportMeta: { title: 'Test' } });
+  assert.ok(mdSum.includes('Revisar cifra urgente'));
+
+  mgr.markSaved();
+  assert.equal(mgr.isDirty(), false);
+  assert.equal(mgr.getDirtyCount(), 0);
+
+  mgr.deleteComment(added.id);
+  assert.equal(mgr.isDirty(), true);
+});
+
+test('Integración: carga real de carpetas antes/, despues/ y feedback/ de muestra', () => {
+  function walkDisk(dir, prefix) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        out.push(...walkDisk(full, rel));
+      } else if (entry.isFile()) {
+        out.push({ relativePath: rel, text: fs.readFileSync(full, 'utf8') });
+      }
+    }
+    return out;
+  }
+
+  const diskEntries = [
+    ...walkDisk(path.join(PROJECT_DIR, 'antes'), 'antes'),
+    ...walkDisk(path.join(PROJECT_DIR, 'despues'), 'despues'),
+    ...walkDisk(path.join(PROJECT_DIR, 'feedback'), 'feedback')
+  ];
+
+  const bundle = FolderLoader.classifyBundleEntries(diskEntries);
+  assert.ok(bundle.feedbackJsonEntries.length >= 2, 'Debe cargar al menos los 2 JSON de muestra');
+
+  const cmpMd = FolderLoader.computeComparison(bundle.beforeMap, bundle.afterMap, { includeNonMd: false });
+  const byPath = Object.fromEntries(cmpMd.files.map((f) => [f.path, f]));
+
+  assert.equal(byPath['politica-vacaciones.md'].status, 'modified');
+  assert.equal(byPath['guias/onboarding-clientes.md'].status, 'modified');
+  assert.equal(byPath['tarifas-2026.md'].status, 'unchanged');
+  assert.equal(byPath['procedimiento-antiguo.md'].status, 'deleted');
+  assert.equal(byPath['guias/nuevo-canal-soporte.md'].status, 'added');
+  assert.equal(byPath['notas-internas.txt'], undefined);
+
+  const cmpAll = FolderLoader.computeComparison(bundle.beforeMap, bundle.afterMap, { includeNonMd: true });
+  assert.equal(cmpAll.files.find((f) => f.path === 'notas-internas.txt').status, 'modified');
+
+  // Verify table blockIndex matches sample comment
+  const pvBlocks = MarkdownVisualDiff.diffMarkdownBlocks(
+    byPath['politica-vacaciones.md'].oldText,
+    byPath['politica-vacaciones.md'].newText
+  );
+  const tableBlock = pvBlocks.find((b) => b.type === 'table');
+  assert.ok(tableBlock, 'politica-vacaciones.md debe tener un bloque tabla');
+
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Tester' });
+  const imp = mgr.importFeedbackPayloads(
+    bundle.feedbackJsonEntries.map((f) => ({ filename: f.filename, data: f.rawText }))
+  );
+  assert.ok(imp.importedFiles >= 2);
+  assert.ok(imp.addedComments >= 5);
+  const authors = toHost(mgr.getAuthors());
+  assert.ok(authors.includes('Carlos Ruiz') && authors.includes('María López'));
+});
+
+test('Autocontención y protección de salida en comparador.html', () => {
+  assert.ok(!/<script[^>]+src=/i.test(rawHtml), 'No debe tener scripts externos');
+  assert.ok(!/<link[^>]+href=["']https?:/i.test(rawHtml), 'No debe depender de hojas de estilo CDN externas');
+  assert.ok(rawHtml.includes('beforeunload'), 'Debe registrar advertencia beforeunload para feedback sin guardar');
+  assert.ok(rawHtml.includes('INITIAL_SHELL_HTML'), 'Debe capturar la plantilla limpia para exportar snapshots');
+  assert.ok(rawHtml.includes('id="embedded-diff-data"'), 'Debe incluir el contenedor JSON de snapshot');
+  assert.ok(rawHtml.includes('id="btn-refresh-feedback"'), 'Debe incluir el botón visible de refrescar feedback');
+  assert.ok(rawHtml.includes('data-context="full"') && rawHtml.includes('data-context="changes"'), 'Debe incluir selector Completo / Solo cambios');
+  assert.ok(rawHtml.includes('comment-bubble-btn'), 'Debe incluir burbujas colapsables de comentarios');
+  assert.ok(rawHtml.includes('refreshFeedbackFromDisk'), 'Debe refrescar feedback automáticamente al guardar');
+});
+
+test('MarkdownVisualDiff: orden de bloques preservado al final de onboarding-clientes.md (Fase 4 -> Fase 5 -> Lista)', () => {
+  const oldMd = fs.readFileSync(path.join(PROJECT_DIR, 'antes', 'guias', 'onboarding-clientes.md'), 'utf8');
+  const newMd = fs.readFileSync(path.join(PROJECT_DIR, 'despues', 'guias', 'onboarding-clientes.md'), 'utf8');
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(oldMd, newMd);
+
+  const idxFase4 = blocks.findIndex((b) => b.excerpt.includes('Fase 4:'));
+  const idxPildoras = blocks.findIndex((b) => b.excerpt.includes('píldoras formativas'));
+  const idxFase5 = blocks.findIndex((b) => b.excerpt.includes('Fase 5:'));
+  const idxLastList = blocks.findLastIndex((b) => b.type === 'list');
+
+  assert.ok(idxFase4 !== -1 && idxPildoras !== -1 && idxFase5 !== -1 && idxLastList !== -1);
+  assert.ok(idxFase4 < idxPildoras, 'Fase 4 debe ir antes del párrafo de píldoras');
+  assert.ok(idxPildoras < idxFase5, 'El párrafo de Fase 4 debe ir antes de Fase 5');
+  assert.ok(idxFase5 < idxLastList, 'Fase 5 debe ir antes de su lista de cierre (sin cortes)');
+  assert.equal(blocks[idxLastList].status, 'modified');
+
+  const vHunks = MarkdownVisualDiff.buildVisualHunks(blocks, 1);
+  assert.ok(vHunks.some((h) => h.type === 'collapsed' && h.count >= 2), 'buildVisualHunks debe colapsar bloques sin cambios');
+});
+
+test('DiffEngine: buildSplitHunks colapsa contexto en Lado a lado conservando todas las filas', () => {
+  const linesA = Array.from({ length: 24 }, (_, i) => `Fila estable ${i + 1}`);
+  const linesB = linesA.slice();
+  linesB[12] = 'Fila modificada 13';
+  const ops = DiffEngine.annotateWordDiffs(DiffEngine.diffLines(linesA.join('\n'), linesB.join('\n')));
+  const splitRows = DiffEngine.buildSplitRows(ops);
+  const splitHunks = DiffEngine.buildSplitHunks(splitRows, 3);
+
+  assert.ok(splitHunks.some((h) => h.type === 'collapsed' && h.count > 0));
+  const reconstructedCount = splitHunks.reduce((acc, it) => acc + (it.type === 'row' ? 1 : it.rows.length), 0);
+  assert.equal(reconstructedCount, splitRows.length);
+});
+
+test('FolderLoader: readFeedbackFromDirectoryHandle lee solo feedback/*.json sin alterar dirty', async () => {
+  const mockFeedbackFile = (text) => ({
+    kind: 'file',
+    async getFile() {
+      return { size: text.length, async text() { return text; } };
+    }
+  });
+  const json1 = JSON.stringify({
+    schemaVersion: '1.0',
+    reviewer: 'Elena',
+    comments: [{ id: 'c_elena_1', file: 'tarifas-2026.md', category: 'approval', author: 'Elena', text: 'Todo correcto', updatedAt: '2026-12-14T19:00:00Z' }]
+  });
+  const mockRoot = {
+    async *entries() {
+      yield ['antes', { kind: 'directory', async *entries() { yield ['a.md', mockFeedbackFile('# old')]; } }];
+      yield ['feedback', { kind: 'directory', async *entries() { yield ['feedback_elena.json', mockFeedbackFile(json1)]; yield ['leeme.txt', mockFeedbackFile('ignore')]; } }];
+    }
+  };
+
+  const entries = await FolderLoader.readFeedbackFromDirectoryHandle(mockRoot);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].filename, 'feedback_elena.json');
+
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Ana' });
+  mgr.addComment({ file: 'politica-vacaciones.md', scope: 'file', category: 'suggestion', text: 'Local sin guardar' });
+  assert.equal(mgr.isDirty(), true);
+
+  const res = mgr.importFeedbackPayloads(entries.map((e) => ({ filename: e.filename, data: e.rawText })));
+  assert.equal(res.addedComments, 1);
+  assert.equal(mgr.getComments().length, 2);
+  assert.equal(mgr.isDirty(), true);
+});
+
+test('DiffEngine: invariante de reconstrucción exacta con Patience + mergeBlankBridgeOps', () => {
+  const cases = [
+    [
+      fs.readFileSync(path.join(PROJECT_DIR, 'antes', 'guias', 'onboarding-clientes.md'), 'utf8'),
+      fs.readFileSync(path.join(PROJECT_DIR, 'despues', 'guias', 'onboarding-clientes.md'), 'utf8')
+    ],
+    [
+      fs.readFileSync(path.join(PROJECT_DIR, 'antes', 'politica-vacaciones.md'), 'utf8'),
+      fs.readFileSync(path.join(PROJECT_DIR, 'despues', 'politica-vacaciones.md'), 'utf8')
+    ],
+    [
+      '# Título\n\nPárrafo A uno.\n\nPárrafo B dos.\n\nCierre común.',
+      '# Título\n\nPárrafo X nuevo.\n\nPárrafo Y nuevo.\n\nCierre común.'
+    ]
+  ];
+
+  for (const [oldRaw, newRaw] of cases) {
+    const ops = DiffEngine.diffLines(oldRaw, newRaw);
+    const oldRecon = ops.filter((o) => o.type !== 'insert').map((o) => o.text);
+    const newRecon = ops.filter((o) => o.type !== 'delete').map((o) => o.text);
+
+    const expectedOld = DiffEngine.normalizeLineEndings(oldRaw).replace(/\n$/, '').split('\n');
+    const expectedNew = DiffEngine.normalizeLineEndings(newRaw).replace(/\n$/, '').split('\n');
+    assert.deepEqual(toHost(oldRecon), expectedOld);
+    assert.deepEqual(toHost(newRecon), expectedNew);
+
+    // Check monotonic line numbers
+    let prevOld = 0;
+    let prevNew = 0;
+    for (const op of ops) {
+      if (op.oldLine != null) {
+        assert.equal(op.oldLine, prevOld + 1);
+        prevOld = op.oldLine;
+      }
+      if (op.newLine != null) {
+        assert.equal(op.newLine, prevNew + 1);
+        prevNew = op.newLine;
+      }
+    }
+  }
+});
+
+test('DiffEngine: alineación lado a lado en onboarding-clientes.md (Fase 4 nueva en verde puro y Fase 5 alineada)', () => {
+  const oldMd = fs.readFileSync(path.join(PROJECT_DIR, 'antes', 'guias', 'onboarding-clientes.md'), 'utf8');
+  const newMd = fs.readFileSync(path.join(PROJECT_DIR, 'despues', 'guias', 'onboarding-clientes.md'), 'utf8');
+  const ops = DiffEngine.annotateWordDiffs(DiffEngine.diffLines(oldMd, newMd));
+  const split = DiffEngine.buildSplitRows(ops);
+
+  const fase4NewRow = split.find((r) => r.right && r.right.text.includes('## Fase 4: Formación rápida'));
+  assert.ok(fase4NewRow, 'Debe existir la fila de Fase 4 nueva');
+  assert.equal(fase4NewRow.left, null, 'Fase 4 nueva debe mostrarse como inserción pura (izquierda vacía)');
+
+  const fase5Row = split.find((r) => r.right && r.right.text.includes('## Fase 5: Validación'));
+  assert.ok(fase5Row && fase5Row.left, 'Fase 5 debe alinearse lado a lado con antigua Fase 4');
+  assert.ok(fase5Row.left.text.includes('## Fase 4: Validación'));
+
+  // Blank lines L33 and L35/L39 must remain equal (not red/green) and exact counts +11 -6
+  const l33 = ops.find((o) => o.oldLine === 33 && o.newLine === 33);
+  const l35 = ops.find((o) => o.oldLine === 35 && o.newLine === 39);
+  assert.equal(l33 && l33.type, 'equal');
+  assert.equal(l35 && l35.type, 'equal');
+  assert.equal(ops.filter((o) => o.type === 'insert').length, 11);
+  assert.equal(ops.filter((o) => o.type === 'delete').length, 6);
+});
+
+test('DiffEngine y MarkdownVisualDiff: párrafos enteros añadidos/quitados/reescritos (<40% similitud) sin sopa de palabras', () => {
+  const oldMd = [
+    '# Manual',
+    '',
+    'Este párrafo describe el procedimiento manual heredado con formularios impresos en recepción.',
+    '',
+    'Conclusión final del documento.'
+  ].join('\n');
+  const newMd = [
+    '# Manual',
+    '',
+    'Ahora toda la gestión comercial se tramita digitalmente desde el portal CRM corporativo sin papeles.',
+    '',
+    'Segundo bloque completamente adicional sobre auditoría trimestral.',
+    '',
+    'Conclusión final del documento.'
+  ].join('\n');
+
+  const ops = DiffEngine.annotateWordDiffs(DiffEngine.diffLines(oldMd, newMd));
+  const delOp = ops.find((o) => o.type === 'delete' && o.text.includes('formularios impresos'));
+  assert.ok(delOp, 'Debe existir la línea eliminada');
+  assert.equal(delOp.wordParts, undefined, 'Párrafos totalmente reescritos no deben mezclarse con wordParts');
+
+  const split = DiffEngine.buildSplitRows(ops);
+  const splitDel = split.find((r) => r.left && r.left.text.includes('formularios impresos'));
+  assert.equal(splitDel.right, null, 'Párrafo totalmente distinto debe aparecer separado, no emparejado con otro');
+
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(oldMd, newMd);
+  assert.equal(blocks[0].type, 'heading');
+  assert.equal(blocks[blocks.length - 1].type, 'paragraph');
+  assert.ok(blocks[blocks.length - 1].excerpt.includes('Conclusión final'));
+});
+
+test('UI: comentarios en líneas en blanco / lado before en equal y .diff-box sin recorte overflow', () => {
+  assert.ok(!rawHtml.includes('pair.left && pair.left.type !== \'equal\' ? commentsForLine'), 'Split no debe ocultar comentarios en lado before de líneas equal');
+  assert.ok(rawHtml.includes('commentsForUnifiedOp'), 'Unificado debe recoger comentarios de before y after en líneas equal');
+  assert.ok(rawHtml.includes('mapCommentsToBlocks'), 'Visual Markdown debe reasignar comentarios en líneas en blanco al bloque más cercano');
+  assert.ok(/\.diff-box\s*\{[^}]*overflow:\s*visible/i.test(rawHtml), '.diff-box debe usar overflow: visible');
+});

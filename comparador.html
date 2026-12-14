@@ -1,0 +1,5217 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Comparador Portable de Markdown</title>
+<style>
+  :root {
+    --bg: #f6f8fa;
+    --surface: #ffffff;
+    --surface-2: #f3f4f6;
+    --surface-hover: #eaeef2;
+    --border: #d0d7de;
+    --border-soft: #e5e7eb;
+    --text: #1f2328;
+    --text-muted: #59636e;
+    --text-subtle: #6e7781;
+    --accent: #0969da;
+    --accent-soft: #ddf4ff;
+    --accent-hover: #0550ae;
+
+    --add-bg: #e6ffec;
+    --add-num-bg: #ccffd8;
+    --add-word: #abf2bc;
+    --add-text: #116329;
+    --add-border: #2da44e;
+
+    --del-bg: #ffebe9;
+    --del-num-bg: #ffd7d5;
+    --del-word: #ff8182;
+    --del-text: #82071e;
+    --del-border: #cf222e;
+
+    --mod-text: #9a6700;
+    --mod-bg: #fff8c5;
+    --mod-border: #d4a72c;
+
+    --hunk-bg: #ddf4ff;
+    --hunk-text: #0969da;
+
+    --cat-suggestion-bg: #ddf4ff;
+    --cat-suggestion-fg: #0969da;
+    --cat-question-bg: #fbefff;
+    --cat-question-fg: #8250df;
+    --cat-blocker-bg: #ffebe9;
+    --cat-blocker-fg: #cf222e;
+    --cat-approval-bg: #dafbe1;
+    --cat-approval-fg: #1a7f37;
+
+    --shadow-sm: 0 1px 2px rgba(31, 35, 40, 0.06);
+    --shadow-md: 0 4px 16px rgba(31, 35, 40, 0.12);
+    --radius: 8px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+
+  [data-theme="dark"] {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface-2: #21262d;
+    --surface-hover: #292e36;
+    --border: #30363d;
+    --border-soft: #21262d;
+    --text: #e6edf3;
+    --text-muted: #9198a1;
+    --text-subtle: #7d8590;
+    --accent: #58a6ff;
+    --accent-soft: rgba(56, 139, 253, 0.15);
+    --accent-hover: #79c0ff;
+
+    --add-bg: rgba(46, 160, 67, 0.16);
+    --add-num-bg: rgba(46, 160, 67, 0.28);
+    --add-word: rgba(46, 160, 67, 0.45);
+    --add-text: #56d364;
+    --add-border: #3fb950;
+
+    --del-bg: rgba(248, 81, 73, 0.16);
+    --del-num-bg: rgba(248, 81, 73, 0.28);
+    --del-word: rgba(248, 81, 73, 0.45);
+    --del-text: #ff7b72;
+    --del-border: #f85149;
+
+    --mod-text: #e3b341;
+    --mod-bg: rgba(187, 128, 9, 0.18);
+    --mod-border: #d29922;
+
+    --hunk-bg: rgba(56, 139, 253, 0.14);
+    --hunk-text: #79c0ff;
+
+    --cat-suggestion-bg: rgba(56, 139, 253, 0.18);
+    --cat-suggestion-fg: #79c0ff;
+    --cat-question-bg: rgba(163, 113, 247, 0.18);
+    --cat-question-fg: #d2a8ff;
+    --cat-blocker-bg: rgba(248, 81, 73, 0.2);
+    --cat-blocker-fg: #ff7b72;
+    --cat-approval-bg: rgba(46, 160, 67, 0.2);
+    --cat-approval-fg: #56d364;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    height: 100%;
+  }
+
+  button, input, select, textarea {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  .hidden { display: none !important; }
+
+  /* Buttons & Inputs */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background 0.12s, border-color 0.12s;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-hover); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+  .btn-success {
+    background: var(--add-border);
+    color: #fff;
+    border-color: var(--add-border);
+  }
+  .btn-success:hover:not(:disabled) { filter: brightness(0.92); }
+  .btn-warning {
+    background: var(--mod-bg);
+    color: var(--mod-text);
+    border-color: var(--mod-border);
+  }
+  .btn-sm { padding: 4px 8px; font-size: 12px; }
+  .btn-icon { padding: 6px 8px; }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .pill-add { background: var(--add-bg); color: var(--add-text); }
+  .pill-del { background: var(--del-bg); color: var(--del-text); }
+  .pill-mod { background: var(--mod-bg); color: var(--mod-text); }
+  .pill-eq  { background: var(--surface-2); color: var(--text-muted); }
+  .pill-dirty {
+    background: var(--mod-bg);
+    color: var(--mod-text);
+    border: 1px solid var(--mod-border);
+  }
+  .pill-saved {
+    background: var(--cat-approval-bg);
+    color: var(--cat-approval-fg);
+  }
+
+  /* Landing Screen */
+  #landing-view {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .landing-card {
+    width: 100%;
+    max-width: 720px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 32px;
+    box-shadow: var(--shadow-md);
+  }
+  .landing-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .landing-title {
+    margin: 0 0 6px;
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .landing-subtitle {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+  .hero-dropzone {
+    border: 2px dashed var(--border);
+    border-radius: 12px;
+    padding: 36px 24px;
+    text-align: center;
+    background: var(--bg);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    margin-bottom: 20px;
+  }
+  .hero-dropzone:hover,
+  .hero-dropzone.drag-over {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .hero-icon {
+    font-size: 38px;
+    margin-bottom: 10px;
+    display: block;
+  }
+  .hero-dropzone h2 {
+    margin: 0 0 6px;
+    font-size: 17px;
+  }
+  .hero-dropzone p {
+    margin: 0 0 16px;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .folder-structure-badges {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  .folder-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .landing-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    background: var(--surface-2);
+    border-radius: 8px;
+    margin-bottom: 14px;
+    font-size: 13px;
+  }
+  .landing-meta-row input {
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    min-width: 200px;
+  }
+  details.manual-loader {
+    border: 1px solid var(--border-soft);
+    border-radius: 8px;
+    padding: 10px 14px;
+    background: var(--surface);
+  }
+  details.manual-loader summary {
+    cursor: pointer;
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .dual-drop-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .mini-dropzone {
+    border: 1.5px dashed var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    text-align: center;
+    background: var(--bg);
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .mini-dropzone.drag-over { border-color: var(--accent); background: var(--accent-soft); }
+  .mini-dropzone.loaded { border-color: var(--add-border); border-style: solid; }
+
+  /* Workspace Layout */
+  #app-root { height: 100%; }
+  #workspace-view {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    z-index: 20;
+    box-shadow: var(--shadow-sm);
+  }
+  .topbar-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .brand-title {
+    font-weight: 700;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .segmented {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px;
+  }
+  .segmented button {
+    border: none;
+    background: transparent;
+    padding: 4px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+  .segmented button.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+    font-weight: 600;
+  }
+  .toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .snapshot-banner {
+    background: var(--accent-soft);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+  }
+
+  .main-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: 310px;
+    min-width: 260px;
+    max-width: 400px;
+    min-height: 0;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sidebar.collapsed { display: none; }
+  .sidebar-controls {
+    padding: 12px;
+    border-bottom: 1px solid var(--border-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .search-input {
+    width: 100%;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    font-size: 13px;
+  }
+  .filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .chip-btn {
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text-muted);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .chip-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .progress-wrap {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .progress-bar {
+    height: 6px;
+    background: var(--surface-2);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--add-border);
+    transition: width 0.2s;
+  }
+  .file-tree {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+  }
+  .tree-folder-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    padding: 6px 8px 3px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .file-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    margin-bottom: 2px;
+  }
+  .file-item:hover { background: var(--surface-hover); }
+  .file-item.active {
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .status-M { background: var(--mod-bg); color: var(--mod-text); }
+  .status-A { background: var(--add-bg); color: var(--add-text); }
+  .status-D { background: var(--del-bg); color: var(--del-text); }
+  .status-U { background: var(--surface-2); color: var(--text-subtle); }
+  .file-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-metrics {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    flex-shrink: 0;
+  }
+  .c-add { color: var(--add-text); }
+  .c-del { color: var(--del-text); }
+  .comment-count-badge {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-radius: 999px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  /* Main Diff Area */
+  .diff-main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .file-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 18px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .file-header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .file-path-title {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    word-break: break-all;
+  }
+  .diffstat-blocks {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .diffstat-blocks span {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: var(--surface-2);
+  }
+  .diffstat-blocks span.add { background: var(--add-border); }
+  .diffstat-blocks span.del { background: var(--del-border); }
+
+  .diff-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 18px 22px 96px;
+  }
+
+  /* File-level comments bar */
+  .file-comments-section {
+    margin-bottom: 14px;
+  }
+  .file-comments-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .file-comments-bar:hover { background: var(--surface-hover); }
+
+  /* Code Diff Tables (Unified & Split) */
+  .diff-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: visible;
+    box-shadow: var(--shadow-sm);
+  }
+  table.diff-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.55;
+    table-layout: fixed;
+  }
+  .diff-table col.col-num { width: 46px; }
+  .diff-table col.col-act { width: 42px; }
+  .diff-table col.col-sign { width: 22px; }
+  .diff-table td {
+    padding: 2px 8px;
+    vertical-align: top;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+  .diff-table td.ln {
+    text-align: right;
+    color: var(--text-subtle);
+    user-select: none;
+    padding: 0 6px;
+    border-right: 1px solid var(--border-soft);
+    font-size: 11.5px;
+  }
+  .diff-table td.act-cell {
+    padding: 0;
+    text-align: center;
+    user-select: none;
+  }
+  .line-add-btn {
+    opacity: 0;
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    width: 20px;
+    height: 20px;
+    line-height: 18px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 0;
+    margin: 1px auto;
+    transition: opacity 0.1s;
+  }
+  tr.diff-row:hover .line-add-btn,
+  .line-add-btn:focus { opacity: 1; }
+  .diff-table td.sign {
+    text-align: center;
+    user-select: none;
+    padding: 0 2px;
+    font-weight: 700;
+  }
+  .diff-table tr.row-add td { background: var(--add-bg); }
+  .diff-table tr.row-add td.ln { background: var(--add-num-bg); color: var(--add-text); }
+  .diff-table tr.row-add td.sign { color: var(--add-text); }
+  .diff-table tr.row-del td { background: var(--del-bg); }
+  .diff-table tr.row-del td.ln { background: var(--del-num-bg); color: var(--del-text); }
+  .diff-table tr.row-del td.sign { color: var(--del-text); }
+  .diff-table td.cell-add { background: var(--add-bg); }
+  .diff-table td.cell-add-ln { background: var(--add-num-bg); color: var(--add-text); }
+  .diff-table td.cell-del { background: var(--del-bg); }
+  .diff-table td.cell-del-ln { background: var(--del-num-bg); color: var(--del-text); }
+  .diff-table td.cell-empty { background: var(--surface-2); }
+
+  mark.wd-add {
+    background: var(--add-word);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
+  }
+  mark.wd-del {
+    background: var(--del-word);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
+    text-decoration: line-through;
+  }
+
+  tr.hunk-sep td {
+    background: var(--hunk-bg);
+    color: var(--hunk-text);
+    padding: 5px 12px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    border-top: 1px solid var(--border-soft);
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .hunk-expand-btn {
+    background: transparent;
+    border: none;
+    color: var(--hunk-text);
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+    text-decoration: underline;
+  }
+
+  /* Visual Markdown Diff View */
+  .md-visual-container {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 24px 28px;
+    box-shadow: var(--shadow-sm);
+    max-width: 980px;
+    margin: 0 auto;
+  }
+  .md-block-wrap {
+    position: relative;
+    border-left: 3px solid transparent;
+    padding: 6px 12px;
+    margin: 6px 0;
+    border-radius: 0 6px 6px 0;
+  }
+  .md-block-wrap:hover { background: rgba(127, 127, 127, 0.04); }
+  .md-block-wrap.blk-added {
+    background: var(--add-bg);
+    border-left-color: var(--add-border);
+  }
+  .md-block-wrap.blk-deleted {
+    background: var(--del-bg);
+    border-left-color: var(--del-border);
+  }
+  .md-block-wrap.blk-modified {
+    background: rgba(212, 167, 44, 0.07);
+    border-left-color: var(--mod-border);
+  }
+  .md-block-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    font-size: 11px;
+    color: var(--text-subtle);
+  }
+  .blk-actions-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .md-block-toolbar .blk-tag {
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .blk-comment-btn {
+    opacity: 0.25;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 4px;
+    padding: 1px 7px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: opacity 0.12s;
+  }
+  .md-block-wrap:hover .blk-comment-btn,
+  .blk-comment-btn:focus { opacity: 1; }
+
+  .comment-bubble-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    border-radius: 999px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.4;
+    cursor: pointer;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    vertical-align: middle;
+  }
+  .comment-bubble-btn:hover { filter: brightness(0.95); }
+  .comment-bubble-btn.has-blocker {
+    background: var(--cat-blocker-bg);
+    color: var(--cat-blocker-fg);
+    border-color: var(--del-border);
+  }
+  .comment-bubble-btn.is-open {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  [data-theme="dark"] .comment-bubble-btn.is-open {
+    background: #1f6feb;
+    color: #ffffff;
+    border-color: #388bfd;
+  }
+  .comment-bubble-btn.has-blocker.is-open {
+    background: var(--del-border);
+    color: #fff;
+    border-color: var(--del-border);
+  }
+
+  .visual-hunk-sep {
+    background: var(--hunk-bg);
+    color: var(--hunk-text);
+    padding: 7px 14px;
+    margin: 8px 0;
+    border-radius: 6px;
+    font-size: 12.5px;
+    border: 1px solid var(--border-soft);
+    text-align: center;
+  }
+
+  .thread-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .md-rendered h1 { font-size: 1.75em; margin: 0.2em 0 0.4em; border-bottom: 1px solid var(--border-soft); padding-bottom: 4px; }
+  .md-rendered h2 { font-size: 1.38em; margin: 0.3em 0 0.3em; }
+  .md-rendered h3 { font-size: 1.15em; margin: 0.25em 0; }
+  .md-rendered p { margin: 0.35em 0; }
+  .md-rendered ul, .md-rendered ol { margin: 0.35em 0; padding-left: 22px; }
+  .md-rendered blockquote {
+    margin: 0.4em 0;
+    padding: 6px 14px;
+    border-left: 4px solid var(--border);
+    color: var(--text-muted);
+    background: var(--surface-2);
+    border-radius: 0 6px 6px 0;
+  }
+  .md-rendered code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    background: var(--surface-2);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .md-rendered pre {
+    background: var(--surface-2);
+    padding: 10px 12px;
+    border-radius: 6px;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+  .md-rendered table.md-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0;
+    font-size: 13px;
+  }
+  .md-rendered table.md-table th,
+  .md-rendered table.md-table td {
+    border: 1px solid var(--border);
+    padding: 6px 10px;
+    text-align: left;
+  }
+  .md-rendered table.md-table th {
+    background: var(--surface-2);
+    font-weight: 600;
+  }
+  .md-rendered table.md-table tr.tbl-row-add td { background: var(--add-bg); }
+  .md-rendered table.md-table tr.tbl-row-del td { background: var(--del-bg); text-decoration: line-through; }
+  .md-rendered table.md-table td.tbl-cell-mod { background: var(--mod-bg); }
+  del.md-del {
+    background: var(--del-word);
+    color: var(--del-text);
+    text-decoration: line-through;
+    padding: 0 2px;
+    border-radius: 3px;
+  }
+  ins.md-ins {
+    background: var(--add-word);
+    color: var(--add-text);
+    text-decoration: none;
+    padding: 0 2px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+  .md-deleted-text { opacity: 0.85; text-decoration: line-through; }
+
+  /* Inline Comments & Composer */
+  .comment-thread {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin: 6px 10px;
+    padding: 10px 12px;
+    font-family: var(--font-sans);
+    box-shadow: var(--shadow-sm);
+  }
+  .comment-card {
+    border: 1px solid var(--border-soft);
+    background: var(--bg);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+  }
+  .comment-card:last-child { margin-bottom: 0; }
+  .comment-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .comment-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .cat-badge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .cat-suggestion { background: var(--cat-suggestion-bg); color: var(--cat-suggestion-fg); }
+  .cat-question   { background: var(--cat-question-bg); color: var(--cat-question-fg); }
+  .cat-blocker    { background: var(--cat-blocker-bg); color: var(--cat-blocker-fg); }
+  .cat-approval   { background: var(--cat-approval-bg); color: var(--cat-approval-fg); }
+  .comment-body {
+    font-size: 13px;
+    white-space: pre-wrap;
+    margin: 4px 0 0;
+  }
+  .comment-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: var(--surface-2);
+    border-radius: 6px;
+    margin-top: 6px;
+  }
+  .comment-composer textarea {
+    width: 100%;
+    min-height: 68px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    resize: vertical;
+  }
+  .comment-composer-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* Right Comments Drawer */
+  .drawer {
+    width: 360px;
+    max-width: 92vw;
+    min-height: 0;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .drawer-header {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .drawer-controls {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--bg);
+  }
+  .drawer-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .drawer-item {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    background: var(--bg);
+    cursor: pointer;
+    transition: border-color 0.12s;
+  }
+  .drawer-item:hover { border-color: var(--accent); }
+  .drawer-excerpt {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--surface);
+    padding: 4px 6px;
+    border-radius: 4px;
+    margin: 5px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Modals & Toast */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.48);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 16px;
+  }
+  .modal-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    width: 100%;
+    max-width: 480px;
+    padding: 20px 22px;
+    box-shadow: var(--shadow-md);
+  }
+  .modal-card h3 { margin: 0 0 12px; font-size: 17px; }
+  .form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 12px;
+  }
+  .form-field label { font-size: 13px; font-weight: 600; }
+  .form-field input, .form-field textarea, .form-field select {
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .toast-container {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 150;
+  }
+  .toast {
+    background: var(--text);
+    color: var(--surface);
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    box-shadow: var(--shadow-md);
+    max-width: 360px;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 48px 20px;
+    color: var(--text-muted);
+  }
+
+  @media (max-width: 860px) {
+    .sidebar { position: fixed; left: 0; top: 52px; bottom: 0; z-index: 30; box-shadow: var(--shadow-md); }
+    .dual-drop-grid { grid-template-columns: 1fr; }
+  }
+
+  @media print {
+    .topbar, .sidebar, .drawer, .file-header button, .line-add-btn, .blk-comment-btn,
+    .comment-composer, .hunk-expand-btn, .snapshot-banner .btn, .toast-container {
+      display: none !important;
+    }
+    #workspace-view, .main-body, .diff-main, .diff-scroll {
+      height: auto !important;
+      overflow: visible !important;
+      display: block !important;
+    }
+    body { background: #fff !important; color: #000 !important; }
+  }
+</style>
+</head>
+<body>
+
+<div id="app-root">
+  <!-- LANDING SCREEN -->
+  <section id="landing-view">
+    <div class="landing-card">
+      <div class="landing-header">
+        <div>
+          <h1 class="landing-title">Comparador Portable de Markdown</h1>
+          <p class="landing-subtitle">Revisa cambios de documentación al estilo Git sin instalar nada. Todo ocurre 100% en tu navegador.</p>
+        </div>
+        <button id="landing-theme-btn" class="btn btn-sm" type="button" title="Cambiar tema">🌓 Tema</button>
+      </div>
+
+      <div class="landing-meta-row">
+        <div>
+          <strong>👤 Tu nombre de revisor/a:</strong>
+          <span style="color:var(--text-muted);font-size:12px;">(se usará al guardar tus comentarios)</span>
+        </div>
+        <input id="landing-author-input" type="text" placeholder="Ej: Ana Gómez" maxlength="60">
+      </div>
+
+      <div id="hero-dropzone" class="hero-dropzone" tabindex="0" role="button" aria-label="Abrir carpeta de revisión">
+        <span class="hero-icon">📂</span>
+        <h2>Abrir carpeta de revisión</h2>
+        <p>Haz clic aquí o arrastra la carpeta única que contiene tus documentos y comentarios</p>
+        <button id="btn-pick-bundle" class="btn btn-primary" type="button">Seleccionar carpeta de revisión</button>
+        <div class="folder-structure-badges">
+          <span class="folder-chip">📁 antes/</span>
+          <span class="folder-chip">📁 despues/</span>
+          <span class="folder-chip">💬 feedback/ (opcional)</span>
+        </div>
+      </div>
+
+      <input id="input-bundle-dir" type="file" webkitdirectory directory multiple class="hidden">
+      <input id="input-before-dir" type="file" webkitdirectory directory multiple class="hidden">
+      <input id="input-after-dir" type="file" webkitdirectory directory multiple class="hidden">
+      <input id="input-feedback-files" type="file" accept=".json,application/json" multiple class="hidden">
+
+      <details class="manual-loader">
+        <summary>Opciones avanzadas: elegir las carpetas antes/ y despues/ por separado</summary>
+        <div class="dual-drop-grid">
+          <div id="drop-before-only" class="mini-dropzone">
+            <div><strong>📁 Carpeta ANTES</strong></div>
+            <div id="before-only-status" style="color:var(--text-muted);margin-top:4px;">Haz clic o arrastra la carpeta antes/</div>
+          </div>
+          <div id="drop-after-only" class="mini-dropzone">
+            <div><strong>📁 Carpeta DESPUÉS</strong></div>
+            <div id="after-only-status" style="color:var(--text-muted);margin-top:4px;">Haz clic o arrastra la carpeta despues/</div>
+          </div>
+        </div>
+        <div style="margin-top:10px;display:flex;justify-content:flex-end;">
+          <button id="btn-start-manual-diff" class="btn btn-primary btn-sm" type="button" disabled>Comparar carpetas seleccionadas</button>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- WORKSPACE SCREEN -->
+  <section id="workspace-view" class="hidden">
+    <header class="topbar">
+      <div class="topbar-group">
+        <button id="btn-toggle-sidebar" class="btn btn-sm btn-icon" type="button" title="Mostrar/ocultar lista de archivos">☰</button>
+        <span class="brand-title">📄 <span id="topbar-title">Comparador Markdown</span></span>
+        <span id="global-stats" class="pill pill-eq">0 cambios</span>
+        <button id="btn-edit-author" class="btn btn-sm" type="button" title="Cambiar nombre de revisor">👤 <span id="topbar-author-name">Sin nombre</span></button>
+      </div>
+
+      <div class="topbar-group">
+        <div class="segmented" role="tablist" aria-label="Modo de visualización">
+          <button type="button" data-view="visual" class="active">Visual Markdown</button>
+          <button type="button" data-view="split">Lado a lado</button>
+          <button type="button" data-view="unified">Unificado</button>
+        </div>
+
+        <div class="segmented" role="group" aria-label="Alcance del documento">
+          <button type="button" data-context="full" class="active">Completo</button>
+          <button type="button" data-context="changes">Solo cambios</button>
+        </div>
+
+        <label class="toggle-label"><input id="chk-ignore-ws" type="checkbox"> Ignorar espacios</label>
+        <label class="toggle-label"><input id="chk-include-other" type="checkbox"> Incluir otros textos</label>
+      </div>
+
+      <div class="topbar-group">
+        <button id="btn-open-comments" class="btn btn-sm" type="button">💬 Comentarios <span id="total-comments-badge" class="comment-count-badge">0</span></button>
+        <button id="btn-refresh-feedback" class="btn btn-sm" type="button" title="Refrescar comentarios JSON de la carpeta feedback/">🔄 Refrescar</button>
+        <button id="btn-save-feedback" class="btn btn-sm btn-success" type="button">💾 Guardar feedback</button>
+        <span id="dirty-indicator" class="pill pill-saved hidden">✓ Guardado</span>
+        <button id="btn-export-snapshot" class="btn btn-sm" type="button">📦 Exportar HTML</button>
+        <button id="btn-print" class="btn btn-sm" type="button" title="Imprimir o guardar en PDF">🖨️</button>
+        <button id="btn-change-folder" class="btn btn-sm" type="button">📂 Cambiar</button>
+        <button id="btn-theme" class="btn btn-sm btn-icon" type="button" title="Cambiar tema">🌓</button>
+      </div>
+    </header>
+
+    <div id="snapshot-banner" class="snapshot-banner hidden">
+      <div>
+        <strong id="snapshot-banner-title">Informe de cambios</strong>
+        <span id="snapshot-banner-note" style="margin-left:8px;color:var(--text-muted);"></span>
+      </div>
+      <span id="snapshot-banner-date" style="font-size:12px;color:var(--text-muted);"></span>
+    </div>
+
+    <div class="main-body">
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-controls">
+          <input id="file-search" class="search-input" type="search" placeholder="Buscar archivo...">
+          <div class="filter-chips" id="status-filter-chips">
+            <button type="button" class="chip-btn active" data-filter="changed">Con cambios</button>
+            <button type="button" class="chip-btn" data-filter="modified">Modificados</button>
+            <button type="button" class="chip-btn" data-filter="added">Añadidos</button>
+            <button type="button" class="chip-btn" data-filter="deleted">Eliminados</button>
+            <button type="button" class="chip-btn" data-filter="all">Todos</button>
+          </div>
+          <div class="progress-wrap">
+            <div style="display:flex;justify-content:space-between;">
+              <span>Progreso de revisión</span>
+              <strong id="review-progress-text">0 / 0</strong>
+            </div>
+            <div class="progress-bar"><div id="review-progress-fill" class="progress-fill" style="width:0%"></div></div>
+          </div>
+        </div>
+        <div id="file-tree" class="file-tree"></div>
+      </aside>
+
+      <main class="diff-main">
+        <div id="active-file-header" class="file-header hidden">
+          <div class="file-header-left">
+            <span id="active-status-pill" class="pill pill-mod">Modificado</span>
+            <span id="active-file-path" class="file-path-title"></span>
+            <div id="active-diffstat-blocks" class="diffstat-blocks"></div>
+            <span class="file-metrics">
+              <span id="active-add-count" class="c-add">+0</span>
+              <span id="active-del-count" class="c-del">-0</span>
+            </span>
+          </div>
+          <div class="topbar-group">
+            <button id="btn-prev-change" class="btn btn-sm" type="button" title="Cambio anterior (Alt+↑)">↑ Anterior</button>
+            <button id="btn-next-change" class="btn btn-sm" type="button" title="Siguiente cambio (Alt+↓)">↓ Siguiente</button>
+            <button id="btn-add-file-comment" class="btn btn-sm" type="button">💬 Comentar archivo</button>
+            <label class="toggle-label" style="font-weight:600;color:var(--text);">
+              <input id="chk-file-reviewed" type="checkbox"> Revisado
+            </label>
+          </div>
+        </div>
+
+        <div id="diff-scroll" class="diff-scroll">
+          <div class="empty-state">Selecciona un archivo de la izquierda para ver los cambios.</div>
+        </div>
+      </main>
+
+      <!-- Global Comments Drawer -->
+      <aside id="comments-drawer" class="drawer hidden">
+        <div class="drawer-header">
+          <strong>💬 Feedback y Comentarios</strong>
+          <button id="btn-close-drawer" class="btn btn-sm btn-icon" type="button">✕</button>
+        </div>
+        <div class="drawer-controls">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <select id="filter-comment-author" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface);">
+              <option value="all">Todos los autores</option>
+            </select>
+            <select id="filter-comment-category" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface);">
+              <option value="all">Todas las categorías</option>
+              <option value="suggestion">Sugerencia</option>
+              <option value="question">Duda</option>
+              <option value="blocker">Bloqueante</option>
+              <option value="approval">Aprobado</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="btn-import-feedback" class="btn btn-sm" type="button">📥 Importar JSON (N)</button>
+            <button id="btn-reload-feedback" class="btn btn-sm hidden" type="button">🔄 Recargar feedback/</button>
+            <button id="btn-copy-md-summary" class="btn btn-sm" type="button">📋 Copiar resumen</button>
+            <button id="btn-toggle-all-threads" class="btn btn-sm" type="button">↕ Expandir/Colapsar hilos</button>
+          </div>
+          <label class="toggle-label">
+            <input id="chk-export-all-authors" type="checkbox">
+            Incluir comentarios de otros autores al guardar JSON
+          </label>
+        </div>
+        <div id="drawer-comments-list" class="drawer-list"></div>
+      </aside>
+    </div>
+  </section>
+</div>
+
+<!-- Export Snapshot Modal -->
+<div id="modal-snapshot" class="modal-backdrop hidden">
+  <div class="modal-card">
+    <h3>📦 Exportar informe HTML autocontenido</h3>
+    <p style="font-size:13px;color:var(--text-muted);margin:0 0 12px;">
+      Genera un único archivo HTML con los cambios incrustados. Cualquier persona podrá abrirlo con doble clic sin tener que seleccionar carpetas.
+    </p>
+    <div class="form-field">
+      <label for="snap-title">Título del informe</label>
+      <input id="snap-title" type="text" value="Informe de Cambios Documentales">
+    </div>
+    <div class="form-field">
+      <label for="snap-note">Nota para los revisores (opcional)</label>
+      <textarea id="snap-note" rows="3" placeholder="Ej: Por favor revisad los cambios en la política 2026 antes del viernes."></textarea>
+    </div>
+    <label class="toggle-label" style="margin-bottom:10px;color:var(--text);">
+      <input id="snap-include-comments" type="checkbox" checked>
+      Incluir comentarios y progreso de revisión actuales
+    </label>
+    <div class="modal-actions">
+      <button id="btn-cancel-snapshot" class="btn" type="button">Cancelar</button>
+      <button id="btn-confirm-snapshot" class="btn btn-primary" type="button">Descargar informe HTML</button>
+    </div>
+  </div>
+</div>
+
+<!-- Author Prompt Modal -->
+<div id="modal-author" class="modal-backdrop hidden">
+  <div class="modal-card">
+    <h3>👤 Nombre del revisor/a</h3>
+    <p style="font-size:13px;color:var(--text-muted);margin:0 0 12px;">
+      Se guardará en tus comentarios y en el nombre del fichero JSON (<code style="font-family:var(--font-mono)">feedback_tu_nombre.json</code>) para no pisar el feedback de otros compañeros.
+    </p>
+    <div class="form-field">
+      <label for="modal-author-input">Tu nombre o usuario</label>
+      <input id="modal-author-input" type="text" placeholder="Ej: Ana Gómez" maxlength="60">
+    </div>
+    <div class="modal-actions">
+      <button id="btn-cancel-author" class="btn" type="button">Cancelar</button>
+      <button id="btn-save-author" class="btn btn-primary" type="button">Guardar nombre</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container" class="toast-container"></div>
+
+<script id="embedded-diff-data" type="application/json">null</script>
+
+<script>
+(function (root) {
+  'use strict';
+
+  var VERSION = '1.0.0';
+
+  // Capture clean HTML shell immediately before any DOM manipulation
+  var INITIAL_SHELL_HTML = '';
+  if (typeof document !== 'undefined' && document.documentElement) {
+    INITIAL_SHELL_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML.replace(
+      /<script id="embedded-diff-data" type="application\/json">[\s\S]*?<\/script>/i,
+      function () {
+        return '<script id="embedded-diff-data" type="application/json">null<' + '/script>';
+      }
+    );
+  }
+
+  /* ========================================================================
+   * 1. DIFF ENGINE (Myers O(ND) + Word-Diff + Hunks + Split Rows)
+   * ======================================================================== */
+  var DiffEngine = (function () {
+    var MAX_D = 4000;
+
+    function normalizeLineEndings(str) {
+      return String(str == null ? '' : str).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    }
+
+    function splitLines(text) {
+      var norm = normalizeLineEndings(text);
+      if (norm === '') return [];
+      var lines = norm.split('\n');
+      if (lines.length > 0 && lines[lines.length - 1] === '') {
+        lines.pop();
+      }
+      return lines;
+    }
+
+    function normWhitespace(line) {
+      return line.trim().replace(/\s+/g, ' ');
+    }
+
+    function myersRaw(a, b, eqFn) {
+      var n = a.length;
+      var m = b.length;
+      var max = n + m;
+      if (max === 0) return [];
+      if (max > MAX_D * 2) {
+        return fallbackSequenceDiff(a, b, eqFn);
+      }
+
+      var offset = max;
+      var v = new Int32Array(2 * max + 1);
+      v.fill(-1);
+      v[offset + 1] = 0;
+      var trace = [];
+
+      for (var d = 0; d <= Math.min(max, MAX_D); d++) {
+        var snapshot = new Int32Array(v);
+        trace.push(snapshot);
+        for (var k = -d; k <= d; k += 2) {
+          var idx = offset + k;
+          var x;
+          if (k === -d || (k !== d && v[idx - 1] < v[idx + 1])) {
+            x = v[idx + 1];
+          } else {
+            x = v[idx - 1] + 1;
+          }
+          var y = x - k;
+          while (x < n && y < m && eqFn(a[x], b[y])) {
+            x++;
+            y++;
+          }
+          v[idx] = x;
+          if (x >= n && y >= m) {
+            return backtrackMyers(trace, a, b, offset);
+          }
+        }
+      }
+      return fallbackSequenceDiff(a, b, eqFn);
+    }
+
+    function backtrackMyers(trace, a, b, offset) {
+      var x = a.length;
+      var y = b.length;
+      var edits = [];
+
+      for (var d = trace.length - 1; d >= 0; d--) {
+        var v = trace[d];
+        var k = x - y;
+        var prevK;
+        if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) {
+          prevK = k + 1;
+        } else {
+          prevK = k - 1;
+        }
+        var prevX = v[offset + prevK];
+        var prevY = prevX - prevK;
+
+        while (x > prevX && y > prevY) {
+          x--;
+          y--;
+          edits.push({ type: 'equal', aIndex: x, bIndex: y });
+        }
+        if (d > 0) {
+          if (x === prevX) {
+            y--;
+            edits.push({ type: 'insert', aIndex: -1, bIndex: y });
+          } else {
+            x--;
+            edits.push({ type: 'delete', aIndex: x, bIndex: -1 });
+          }
+        }
+      }
+      edits.reverse();
+      return edits;
+    }
+
+    // Safe fallback for gigantic divergent files exceeding MAX_D
+    function fallbackSequenceDiff(a, b, eqFn) {
+      var bBuckets = Object.create(null);
+      for (var j = 0; j < b.length; j++) {
+        var key = String(b[j]);
+        if (!bBuckets[key]) bBuckets[key] = [];
+        bBuckets[key].push(j);
+      }
+      var ops = [];
+      var ai = 0;
+      var bi = 0;
+      while (ai < a.length && bi < b.length) {
+        if (eqFn(a[ai], b[bi])) {
+          ops.push({ type: 'equal', aIndex: ai, bIndex: bi });
+          ai++;
+          bi++;
+        } else {
+          // Look ahead up to 40 lines for a match
+          var foundA = -1;
+          var foundB = -1;
+          for (var look = 1; look <= 40 && (ai + look < a.length || bi + look < b.length); look++) {
+            if (bi + look < b.length && eqFn(a[ai], b[bi + look])) {
+              foundA = ai;
+              foundB = bi + look;
+              break;
+            }
+            if (ai + look < a.length && eqFn(a[ai + look], b[bi])) {
+              foundA = ai + look;
+              foundB = bi;
+              break;
+            }
+          }
+          if (foundA !== -1) {
+            while (ai < foundA) { ops.push({ type: 'delete', aIndex: ai, bIndex: -1 }); ai++; }
+            while (bi < foundB) { ops.push({ type: 'insert', aIndex: -1, bIndex: bi }); bi++; }
+          } else {
+            ops.push({ type: 'delete', aIndex: ai, bIndex: -1 });
+            ops.push({ type: 'insert', aIndex: -1, bIndex: bi });
+            ai++;
+            bi++;
+          }
+        }
+      }
+      while (ai < a.length) { ops.push({ type: 'delete', aIndex: ai, bIndex: -1 }); ai++; }
+      while (bi < b.length) { ops.push({ type: 'insert', aIndex: -1, bIndex: bi }); bi++; }
+      return ops;
+    }
+
+    function findUniqueLineAnchors(a, b) {
+      var countA = Object.create(null);
+      var posA = Object.create(null);
+      for (var i = 0; i < a.length; i++) {
+        var lineA = a[i];
+        if (!lineA.trim()) continue;
+        countA[lineA] = (countA[lineA] || 0) + 1;
+        posA[lineA] = i;
+      }
+      var countB = Object.create(null);
+      var posB = Object.create(null);
+      for (var j = 0; j < b.length; j++) {
+        var lineB = b[j];
+        if (!lineB.trim()) continue;
+        countB[lineB] = (countB[lineB] || 0) + 1;
+        posB[lineB] = j;
+      }
+      var candidates = [];
+      for (var k = 0; k < a.length; k++) {
+        var lk = a[k];
+        if (countA[lk] === 1 && countB[lk] === 1) {
+          candidates.push({ aIndex: posA[lk], bIndex: posB[lk] });
+        }
+      }
+      if (candidates.length === 0) return [];
+
+      // Longest Increasing Subsequence over bIndex
+      var tails = [];
+      var prev = new Int32Array(candidates.length);
+      prev.fill(-1);
+      for (var c = 0; c < candidates.length; c++) {
+        var bVal = candidates[c].bIndex;
+        var lo = 0;
+        var hi = tails.length;
+        while (lo < hi) {
+          var mid = (lo + hi) >> 1;
+          if (candidates[tails[mid]].bIndex < bVal) lo = mid + 1;
+          else hi = mid;
+        }
+        if (lo > 0) prev[c] = tails[lo - 1];
+        tails[lo] = c;
+      }
+      var lis = [];
+      var cur = tails[tails.length - 1];
+      while (cur !== -1) {
+        lis.push(candidates[cur]);
+        cur = prev[cur];
+      }
+      lis.reverse();
+      return lis;
+    }
+
+    function patienceDiffRaw(a, b) {
+      var anchors = findUniqueLineAnchors(a, b);
+      if (anchors.length === 0) {
+        return myersRaw(a, b, function (x, y) { return x === y; });
+      }
+      var edits = [];
+      var prevA = 0;
+      var prevB = 0;
+      for (var k = 0; k <= anchors.length; k++) {
+        var endA = k < anchors.length ? anchors[k].aIndex : a.length;
+        var endB = k < anchors.length ? anchors[k].bIndex : b.length;
+        if (prevA < endA || prevB < endB) {
+          var subA = a.slice(prevA, endA);
+          var subB = b.slice(prevB, endB);
+          var subEdits = myersRaw(subA, subB, function (x, y) { return x === y; });
+          for (var s = 0; s < subEdits.length; s++) {
+            var se = subEdits[s];
+            edits.push({
+              type: se.type,
+              aIndex: se.aIndex !== -1 ? prevA + se.aIndex : -1,
+              bIndex: se.bIndex !== -1 ? prevB + se.bIndex : -1
+            });
+          }
+        }
+        if (k < anchors.length) {
+          edits.push({ type: 'equal', aIndex: endA, bIndex: endB });
+          prevA = endA + 1;
+          prevB = endB + 1;
+        }
+      }
+      return edits;
+    }
+
+    function mergeBlankBridgeOps(ops) {
+      var out = [];
+      var i = 0;
+      while (i < ops.length) {
+        if (ops[i].type === 'equal') {
+          out.push(ops[i]);
+          i++;
+          continue;
+        }
+        // Start of a change region; see if it is followed by <= 3 blank equal lines and another change
+        var spanStart = i;
+        var spanEnd = i;
+        while (spanEnd < ops.length) {
+          while (spanEnd < ops.length && ops[spanEnd].type !== 'equal') spanEnd++;
+          var eqStart = spanEnd;
+          var eqEnd = eqStart;
+          while (eqEnd < ops.length && ops[eqEnd].type === 'equal' && ops[eqEnd].text.trim() === '') {
+            eqEnd++;
+          }
+          var blankLen = eqEnd - eqStart;
+          if (blankLen > 0 && blankLen <= 3 && eqEnd < ops.length && ops[eqEnd].type !== 'equal') {
+            spanEnd = eqEnd;
+          } else {
+            break;
+          }
+        }
+
+        // Check if this span actually contains any blank equal bridges
+        var hasBridge = false;
+        for (var k = spanStart; k < spanEnd; k++) {
+          if (ops[k].type === 'equal') { hasBridge = true; break; }
+        }
+        if (!hasBridge) {
+          while (i < spanEnd) { out.push(ops[i]); i++; }
+        } else {
+          var delPart = [];
+          var insPart = [];
+          for (var m = spanStart; m < spanEnd; m++) {
+            var op = ops[m];
+            if (op.type === 'delete') {
+              delPart.push(op);
+            } else if (op.type === 'insert') {
+              insPart.push(op);
+            } else {
+              delPart.push({ type: 'delete', oldLine: op.oldLine, newLine: null, text: op.text });
+              insPart.push({ type: 'insert', oldLine: null, newLine: op.newLine, text: op.text });
+            }
+          }
+          for (var d = 0; d < delPart.length; d++) out.push(delPart[d]);
+          for (var n = 0; n < insPart.length; n++) out.push(insPart[n]);
+          i = spanEnd;
+        }
+      }
+      return out;
+    }
+
+    function diffLines(oldText, newText, options) {
+      var opts = options || {};
+      var ignoreWs = !!opts.ignoreWhitespace;
+      var oldLines = splitLines(oldText);
+      var newLines = splitLines(newText);
+
+      var cmpOld = ignoreWs ? oldLines.map(normWhitespace) : oldLines;
+      var cmpNew = ignoreWs ? newLines.map(normWhitespace) : newLines;
+
+      var prefix = 0;
+      while (prefix < cmpOld.length && prefix < cmpNew.length && cmpOld[prefix] === cmpNew[prefix]) {
+        prefix++;
+      }
+      var suffix = 0;
+      while (
+        suffix < cmpOld.length - prefix &&
+        suffix < cmpNew.length - prefix &&
+        cmpOld[cmpOld.length - 1 - suffix] === cmpNew[cmpNew.length - 1 - suffix]
+      ) {
+        suffix++;
+      }
+
+      var result = [];
+      for (var p = 0; p < prefix; p++) {
+        result.push({ type: 'equal', oldLine: p + 1, newLine: p + 1, text: newLines[p] });
+      }
+
+      var midOld = cmpOld.slice(prefix, cmpOld.length - suffix);
+      var midNew = cmpNew.slice(prefix, cmpNew.length - suffix);
+      var midEdits = patienceDiffRaw(midOld, midNew);
+
+      for (var i = 0; i < midEdits.length; i++) {
+        var ed = midEdits[i];
+        if (ed.type === 'equal') {
+          var oi = prefix + ed.aIndex;
+          var ni = prefix + ed.bIndex;
+          result.push({ type: 'equal', oldLine: oi + 1, newLine: ni + 1, text: newLines[ni] });
+        } else if (ed.type === 'delete') {
+          var doi = prefix + ed.aIndex;
+          result.push({ type: 'delete', oldLine: doi + 1, newLine: null, text: oldLines[doi] });
+        } else {
+          var dni = prefix + ed.bIndex;
+          result.push({ type: 'insert', oldLine: null, newLine: dni + 1, text: newLines[dni] });
+        }
+      }
+
+      var oldBase = oldLines.length - suffix;
+      var newBase = newLines.length - suffix;
+      for (var s = 0; s < suffix; s++) {
+        result.push({
+          type: 'equal',
+          oldLine: oldBase + s + 1,
+          newLine: newBase + s + 1,
+          text: newLines[newBase + s]
+        });
+      }
+
+      return splitMergedBlankEquals(mergeBlankBridgeOps(result), ignoreWs);
+    }
+
+    function splitMergedBlankEquals(ops, ignoreWs) {
+      var out = [];
+      var i = 0;
+      while (i < ops.length) {
+        if (ops[i].type !== 'delete') {
+          out.push(ops[i]);
+          i++;
+          continue;
+        }
+        var dels = [];
+        var inss = [];
+        while (i < ops.length && ops[i].type === 'delete') { dels.push(ops[i]); i++; }
+        while (i < ops.length && ops[i].type === 'insert') { inss.push(ops[i]); i++; }
+        if (dels.length === 0 || inss.length === 0) {
+          for (var a = 0; a < dels.length; a++) out.push(dels[a]);
+          for (var b = 0; b < inss.length; b++) out.push(inss[b]);
+          continue;
+        }
+
+        var pairs = matchDeleteInsertBlock(dels, inss, 0.40);
+        var blankPairs = [];
+        for (var p = 0; p < pairs.length; p++) {
+          var dOp = dels[pairs[p].dIdx];
+          var iOp = inss[pairs[p].iIdx];
+          if (!dOp.text.trim() && !iOp.text.trim() && (ignoreWs || dOp.text === iOp.text)) {
+            blankPairs.push(pairs[p]);
+          }
+        }
+        if (blankPairs.length === 0) {
+          for (var a2 = 0; a2 < dels.length; a2++) out.push(dels[a2]);
+          for (var b2 = 0; b2 < inss.length; b2++) out.push(inss[b2]);
+          continue;
+        }
+
+        var dc = 0;
+        var ic = 0;
+        for (var k = 0; k <= blankPairs.length; k++) {
+          var dStop = k < blankPairs.length ? blankPairs[k].dIdx : dels.length;
+          var iStop = k < blankPairs.length ? blankPairs[k].iIdx : inss.length;
+          while (dc < dStop) out.push(dels[dc++]);
+          while (ic < iStop) out.push(inss[ic++]);
+          if (k < blankPairs.length) {
+            var eqDel = dels[dc++];
+            var eqIns = inss[ic++];
+            out.push({ type: 'equal', oldLine: eqDel.oldLine, newLine: eqIns.newLine, text: eqIns.text });
+          }
+        }
+      }
+      return out;
+    }
+
+    function tokenizeWords(line) {
+      if (!line) return [];
+      var matches = String(line).match(/(\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_])/gu);
+      return matches || [String(line)];
+    }
+
+    function wordDiff(oldLine, newLine) {
+      var a = tokenizeWords(oldLine);
+      var b = tokenizeWords(newLine);
+      if (a.length === 0 && b.length === 0) {
+        return { oldParts: [], newParts: [], similarity: 1 };
+      }
+      if (a.length === 0 || b.length === 0) {
+        return {
+          oldParts: a.length ? [{ text: oldLine, changed: true }] : [],
+          newParts: b.length ? [{ text: newLine, changed: true }] : [],
+          similarity: 0
+        };
+      }
+      var edits = myersRaw(a, b, function (x, y) { return x === y; });
+      var oldParts = [];
+      var newParts = [];
+      var eqChars = 0;
+      var changedChars = 0;
+
+      function pushPart(arr, text, changed) {
+        if (!text) return;
+        if (arr.length && arr[arr.length - 1].changed === changed) {
+          arr[arr.length - 1].text += text;
+        } else {
+          arr.push({ text: text, changed: changed });
+        }
+      }
+
+      for (var i = 0; i < edits.length; i++) {
+        var ed = edits[i];
+        if (ed.type === 'equal') {
+          var tok = a[ed.aIndex];
+          pushPart(oldParts, tok, false);
+          pushPart(newParts, tok, false);
+          if (tok.trim()) {
+            eqChars += tok.length;
+          }
+        } else if (ed.type === 'delete') {
+          var dt = a[ed.aIndex];
+          pushPart(oldParts, dt, true);
+          if (dt.trim()) changedChars += dt.length;
+        } else {
+          var it = b[ed.bIndex];
+          pushPart(newParts, it, true);
+          if (it.trim()) changedChars += it.length;
+        }
+      }
+      var denom = 2 * eqChars + changedChars;
+      var similarity = denom === 0 ? (oldLine === newLine ? 1 : 0.5) : (2 * eqChars) / denom;
+      return { oldParts: oldParts, newParts: newParts, similarity: similarity };
+    }
+
+    // Order-preserving monotonic DP matching between deleted and inserted lines
+    function matchDeleteInsertBlock(dels, inss, minSim) {
+      var threshold = typeof minSim === 'number' ? minSim : 0.40;
+      var nD = dels.length;
+      var nI = inss.length;
+      if (nD === 0 || nI === 0) return [];
+      // Bound DP cost for pathological huge blocks
+      if (nD * nI > 25000) {
+        var greedy = [];
+        var pCount = Math.min(nD, nI);
+        for (var p = 0; p < pCount; p++) {
+          var gwd = wordDiff(dels[p].text, inss[p].text);
+          if (dels[p].text.trim() && inss[p].text.trim() && gwd.similarity >= threshold) {
+            greedy.push({ dIdx: p, iIdx: p, wd: gwd });
+          }
+        }
+        return greedy;
+      }
+
+      var scores = [];
+      var wdCache = [];
+      for (var r = 0; r < nD; r++) {
+        scores[r] = new Float64Array(nI);
+        wdCache[r] = new Array(nI);
+        var dBlank = !dels[r].text.trim();
+        for (var c = 0; c < nI; c++) {
+          var iBlank = !inss[c].text.trim();
+          if (dBlank && iBlank) {
+            scores[r][c] = 0.01;
+          } else if (!dBlank && !iBlank) {
+            var wd = wordDiff(dels[r].text, inss[c].text);
+            if (wd.similarity >= threshold) {
+              scores[r][c] = wd.similarity;
+              wdCache[r][c] = wd;
+            } else {
+              scores[r][c] = -1;
+            }
+          } else {
+            scores[r][c] = -1;
+          }
+        }
+      }
+
+      var dp = [];
+      for (var dr = 0; dr <= nD; dr++) dp[dr] = new Float64Array(nI + 1);
+      for (var rr = nD - 1; rr >= 0; rr--) {
+        for (var cc = nI - 1; cc >= 0; cc--) {
+          var best = Math.max(dp[rr + 1][cc], dp[rr][cc + 1]);
+          if (scores[rr][cc] > 0) {
+            var cand = scores[rr][cc] + dp[rr + 1][cc + 1];
+            if (cand > best) best = cand;
+          }
+          dp[rr][cc] = best;
+        }
+      }
+
+      var pairs = [];
+      var pr = 0;
+      var pc = 0;
+      while (pr < nD && pc < nI) {
+        if (scores[pr][pc] > 0 && Math.abs(dp[pr][pc] - (scores[pr][pc] + dp[pr + 1][pc + 1])) < 1e-9) {
+          pairs.push({ dIdx: pr, iIdx: pc, wd: wdCache[pr][pc] || null });
+          pr++;
+          pc++;
+        } else if (dp[pr + 1][pc] >= dp[pr][pc + 1]) {
+          pr++;
+        } else {
+          pc++;
+        }
+      }
+      return pairs;
+    }
+
+    function annotateWordDiffs(ops) {
+      var out = ops.map(function (op) { return Object.assign({}, op); });
+      var i = 0;
+      while (i < out.length) {
+        if (out[i].type !== 'delete') {
+          i++;
+          continue;
+        }
+        var delStart = i;
+        while (i < out.length && out[i].type === 'delete') i++;
+        var insStart = i;
+        while (i < out.length && out[i].type === 'insert') i++;
+        var insEnd = i;
+
+        var dels = out.slice(delStart, insStart);
+        var inss = out.slice(insStart, insEnd);
+        var pairs = matchDeleteInsertBlock(dels, inss, 0.40);
+        for (var p = 0; p < pairs.length; p++) {
+          var pair = pairs[p];
+          if (pair.wd) {
+            out[delStart + pair.dIdx].wordParts = pair.wd.oldParts;
+            out[insStart + pair.iIdx].wordParts = pair.wd.newParts;
+          }
+        }
+      }
+      return out;
+    }
+
+    function buildHunks(ops, contextLines) {
+      var ctx = typeof contextLines === 'number' ? contextLines : 3;
+      var changeIndices = [];
+      for (var i = 0; i < ops.length; i++) {
+        if (ops[i].type !== 'equal') changeIndices.push(i);
+      }
+      if (changeIndices.length === 0) {
+        return ops.length > 0 ? [{ type: 'collapsed', id: 'hunk_0', count: ops.length, ops: ops.slice() }] : [];
+      }
+
+      var keep = new Uint8Array(ops.length);
+      for (var c = 0; c < changeIndices.length; c++) {
+        var idx = changeIndices[c];
+        var from = Math.max(0, idx - ctx);
+        var to = Math.min(ops.length - 1, idx + ctx);
+        for (var k = from; k <= to; k++) keep[k] = 1;
+      }
+
+      var items = [];
+      var j = 0;
+      var hunkCounter = 0;
+      while (j < ops.length) {
+        if (keep[j]) {
+          items.push({ type: 'op', op: ops[j] });
+          j++;
+        } else {
+          var collapsedOps = [];
+          while (j < ops.length && !keep[j]) {
+            collapsedOps.push(ops[j]);
+            j++;
+          }
+          if (collapsedOps.length <= 2) {
+            for (var x = 0; x < collapsedOps.length; x++) {
+              items.push({ type: 'op', op: collapsedOps[x] });
+            }
+          } else {
+            items.push({
+              type: 'collapsed',
+              id: 'hunk_' + (hunkCounter++),
+              count: collapsedOps.length,
+              ops: collapsedOps
+            });
+          }
+        }
+      }
+      return items;
+    }
+
+    function buildSplitRows(ops) {
+      var rows = [];
+      var i = 0;
+      while (i < ops.length) {
+        var op = ops[i];
+        if (op.type === 'equal') {
+          rows.push({ left: op, right: op });
+          i++;
+        } else if (op.type === 'delete') {
+          var dels = [];
+          var inss = [];
+          while (i < ops.length && ops[i].type === 'delete') { dels.push(ops[i]); i++; }
+          while (i < ops.length && ops[i].type === 'insert') { inss.push(ops[i]); i++; }
+
+          var pairs = matchDeleteInsertBlock(dels, inss, 0.40);
+          var dc = 0;
+          var ic = 0;
+          for (var p = 0; p <= pairs.length; p++) {
+            var dStop = p < pairs.length ? pairs[p].dIdx : dels.length;
+            var iStop = p < pairs.length ? pairs[p].iIdx : inss.length;
+            while (dc < dStop) {
+              rows.push({ left: dels[dc++], right: null });
+            }
+            while (ic < iStop) {
+              rows.push({ left: null, right: inss[ic++] });
+            }
+            if (p < pairs.length) {
+              rows.push({ left: dels[dc++], right: inss[ic++] });
+            }
+          }
+        } else {
+          rows.push({ left: null, right: op });
+          i++;
+        }
+      }
+      return rows;
+    }
+
+    function buildSplitHunks(splitRows, contextLines) {
+      var ctx = typeof contextLines === 'number' ? contextLines : 3;
+      var changeIndices = [];
+      for (var i = 0; i < splitRows.length; i++) {
+        var r = splitRows[i];
+        var isEq = r.left && r.right && r.left.type === 'equal' && r.right.type === 'equal';
+        if (!isEq) changeIndices.push(i);
+      }
+      if (changeIndices.length === 0) {
+        return splitRows.length > 0 ? [{ type: 'collapsed', id: 'shunk_0', count: splitRows.length, rows: splitRows.slice() }] : [];
+      }
+
+      var keep = new Uint8Array(splitRows.length);
+      for (var c = 0; c < changeIndices.length; c++) {
+        var idx = changeIndices[c];
+        var from = Math.max(0, idx - ctx);
+        var to = Math.min(splitRows.length - 1, idx + ctx);
+        for (var k = from; k <= to; k++) keep[k] = 1;
+      }
+
+      var items = [];
+      var j = 0;
+      var hunkCounter = 0;
+      while (j < splitRows.length) {
+        if (keep[j]) {
+          items.push({ type: 'row', row: splitRows[j] });
+          j++;
+        } else {
+          var collapsedRows = [];
+          while (j < splitRows.length && !keep[j]) {
+            collapsedRows.push(splitRows[j]);
+            j++;
+          }
+          if (collapsedRows.length <= 2) {
+            for (var x = 0; x < collapsedRows.length; x++) {
+              items.push({ type: 'row', row: collapsedRows[x] });
+            }
+          } else {
+            items.push({
+              type: 'collapsed',
+              id: 'shunk_' + (hunkCounter++),
+              count: collapsedRows.length,
+              rows: collapsedRows
+            });
+          }
+        }
+      }
+      return items;
+    }
+
+    return {
+      normalizeLineEndings: normalizeLineEndings,
+      diffLines: diffLines,
+      tokenizeWords: tokenizeWords,
+      wordDiff: wordDiff,
+      annotateWordDiffs: annotateWordDiffs,
+      buildHunks: buildHunks,
+      buildSplitRows: buildSplitRows,
+      buildSplitHunks: buildSplitHunks,
+      _myersRaw: myersRaw
+    };
+  })();
+
+  /* ========================================================================
+   * 2. MARKDOWN VISUAL DIFF ENGINE (Safe Parser + Semantic Block & Table Diff)
+   * ======================================================================== */
+  var MarkdownVisualDiff = (function () {
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function sanitizeUrl(url) {
+      var trimmed = String(url == null ? '' : url).trim();
+      if (!trimmed) return '#';
+      var lower = trimmed.toLowerCase();
+      if (lower.indexOf('javascript:') === 0 || lower.indexOf('vbscript:') === 0 || lower.indexOf('data:') === 0) {
+        return '#';
+      }
+      if (/^(https?:|mailto:|#|\/|\.)/i.test(trimmed) || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+        return escapeHtml(trimmed);
+      }
+      return '#';
+    }
+
+    function renderInlineMarkdown(rawText) {
+      var escaped = escapeHtml(rawText);
+      // Extract inline code first so markdown inside backticks isn't formatted
+      var codeSlots = [];
+      escaped = escaped.replace(/`([^`]+)`/g, function (_, code) {
+        var token = '\u0001CODE' + codeSlots.length + '\u0002';
+        codeSlots.push('<code>' + code + '</code>');
+        return token;
+      });
+      // Links [text](url)
+      escaped = escaped.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, label, url) {
+        var safeHref = sanitizeUrl(url.replace(/&amp;/g, '&'));
+        return '<a href="' + safeHref + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+      });
+      // Bold, italic, strikethrough
+      escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      escaped = escaped.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+      escaped = escaped.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+
+      // Restore code slots
+      escaped = escaped.replace(/\u0001CODE(\d+)\u0002/g, function (_, idx) {
+        return codeSlots[Number(idx)] || '';
+      });
+      return escaped;
+    }
+
+    function renderInlineWordDiff(oldRaw, newRaw) {
+      var wd = DiffEngine.wordDiff(oldRaw, newRaw);
+      // Merge parts sequentially using Myers over tokens
+      var a = DiffEngine.tokenizeWords(oldRaw);
+      var b = DiffEngine.tokenizeWords(newRaw);
+      var edits = DiffEngine._myersRaw(a, b, function (x, y) { return x === y; });
+      var out = [];
+      var delBuf = '';
+      var insBuf = '';
+
+      function flushPending() {
+        if (delBuf) {
+          out.push('<del class="md-del">' + escapeHtml(delBuf) + '</del>');
+          delBuf = '';
+        }
+        if (insBuf) {
+          out.push('<ins class="md-ins">' + escapeHtml(insBuf) + '</ins>');
+          insBuf = '';
+        }
+      }
+
+      for (var i = 0; i < edits.length; i++) {
+        var ed = edits[i];
+        if (ed.type === 'equal') {
+          flushPending();
+          out.push(escapeHtml(a[ed.aIndex]));
+        } else if (ed.type === 'delete') {
+          delBuf += a[ed.aIndex];
+        } else {
+          insBuf += b[ed.bIndex];
+        }
+      }
+      flushPending();
+      // Preserve simple bold/code cue cleanly without breaking tags by keeping HTML escaped and safe
+      return { html: out.join(''), similarity: wd.similarity };
+    }
+
+    function isTableSeparator(line) {
+      return /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(line);
+    }
+
+    function parseTableRow(line) {
+      var trimmed = line.trim();
+      if (trimmed.charAt(0) === '|') trimmed = trimmed.slice(1);
+      if (trimmed.charAt(trimmed.length - 1) === '|') trimmed = trimmed.slice(0, -1);
+      return trimmed.split('|').map(function (c) { return c.trim(); });
+    }
+
+    function parseMarkdownBlocks(md) {
+      var norm = DiffEngine.normalizeLineEndings(md);
+      if (!norm.trim()) return [];
+      var lines = norm.split('\n');
+      var blocks = [];
+      var i = 0;
+
+      while (i < lines.length) {
+        var line = lines[i];
+        if (!line.trim()) {
+          i++;
+          continue;
+        }
+        var startLine = i + 1;
+
+        // Fenced code block
+        var fenceMatch = line.match(/^\s*```(.*)$/);
+        if (fenceMatch) {
+          var lang = fenceMatch[1].trim();
+          var codeLines = [];
+          i++;
+          while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+            codeLines.push(lines[i]);
+            i++;
+          }
+          if (i < lines.length) i++;
+          blocks.push({
+            type: 'code',
+            lang: lang,
+            code: codeLines.join('\n'),
+            raw: '```' + lang + '\n' + codeLines.join('\n') + '\n```',
+            startLine: startLine,
+            endLine: i
+          });
+          continue;
+        }
+
+        // Heading
+        var headMatch = line.match(/^(#{1,6})\s+(.*)$/);
+        if (headMatch) {
+          i++;
+          blocks.push({
+            type: 'heading',
+            level: headMatch[1].length,
+            text: headMatch[2],
+            raw: line,
+            startLine: startLine,
+            endLine: i
+          });
+          continue;
+        }
+
+        // Horizontal rule
+        if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) {
+          i++;
+          blocks.push({ type: 'hr', raw: line, startLine: startLine, endLine: i });
+          continue;
+        }
+
+        // GFM Table
+        if (line.indexOf('|') !== -1 && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+          var header = parseTableRow(line);
+          var rawTableLines = [line, lines[i + 1]];
+          i += 2;
+          var bodyRows = [];
+          while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') !== -1) {
+            bodyRows.push(parseTableRow(lines[i]));
+            rawTableLines.push(lines[i]);
+            i++;
+          }
+          blocks.push({
+            type: 'table',
+            header: header,
+            rows: bodyRows,
+            raw: rawTableLines.join('\n'),
+            startLine: startLine,
+            endLine: i
+          });
+          continue;
+        }
+
+        // Blockquote
+        if (/^\s*>/.test(line)) {
+          var qLines = [];
+          var qRaw = [];
+          while (i < lines.length && /^\s*>/.test(lines[i])) {
+            qRaw.push(lines[i]);
+            qLines.push(lines[i].replace(/^\s*>\s?/, ''));
+            i++;
+          }
+          blocks.push({
+            type: 'blockquote',
+            text: qLines.join(' '),
+            raw: qRaw.join('\n'),
+            startLine: startLine,
+            endLine: i
+          });
+          continue;
+        }
+
+        // List (ordered or unordered)
+        var listMatch = line.match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
+        if (listMatch) {
+          var ordered = /^\d+\./.test(listMatch[1]);
+          var items = [];
+          var listRaw = [];
+          while (i < lines.length) {
+            var lm = lines[i].match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
+            if (!lm) break;
+            listRaw.push(lines[i]);
+            items.push(lm[2]);
+            i++;
+          }
+          blocks.push({
+            type: 'list',
+            ordered: ordered,
+            items: items,
+            raw: listRaw.join('\n'),
+            startLine: startLine,
+            endLine: i
+          });
+          continue;
+        }
+
+        // Paragraph
+        var pLines = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() &&
+          !/^\s*```/.test(lines[i]) &&
+          !/^#{1,6}\s+/.test(lines[i]) &&
+          !/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(lines[i]) &&
+          !/^\s*>/.test(lines[i]) &&
+          !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]) &&
+          !(lines[i].indexOf('|') !== -1 && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+        ) {
+          pLines.push(lines[i]);
+          i++;
+        }
+        if (pLines.length === 0) {
+          pLines.push(lines[i]);
+          i++;
+        }
+        blocks.push({
+          type: 'paragraph',
+          text: pLines.join(' '),
+          raw: pLines.join('\n'),
+          startLine: startLine,
+          endLine: i
+        });
+      }
+
+      return blocks;
+    }
+
+    function renderCheckboxOrInline(itemText) {
+      var cb = itemText.match(/^\[(x|X| )\]\s+(.*)$/);
+      if (cb) {
+        var checked = cb[1].toLowerCase() === 'x';
+        return '<input type="checkbox" disabled ' + (checked ? 'checked' : '') + '> ' + renderInlineMarkdown(cb[2]);
+      }
+      return renderInlineMarkdown(itemText);
+    }
+
+    function renderSingleBlock(block, extraClass) {
+      var cls = extraClass ? ' class="' + extraClass + '"' : '';
+      if (block.type === 'heading') {
+        var lvl = Math.min(6, Math.max(1, block.level));
+        return '<h' + lvl + cls + '>' + renderInlineMarkdown(block.text) + '</h' + lvl + '>';
+      }
+      if (block.type === 'paragraph') {
+        return '<p' + cls + '>' + renderInlineMarkdown(block.text) + '</p>';
+      }
+      if (block.type === 'blockquote') {
+        return '<blockquote' + cls + '>' + renderInlineMarkdown(block.text) + '</blockquote>';
+      }
+      if (block.type === 'hr') {
+        return '<hr>';
+      }
+      if (block.type === 'code') {
+        return '<pre><code' + cls + '>' + escapeHtml(block.code) + '</code></pre>';
+      }
+      if (block.type === 'list') {
+        var tag = block.ordered ? 'ol' : 'ul';
+        var lis = block.items.map(function (it) {
+          return '<li>' + renderCheckboxOrInline(it) + '</li>';
+        }).join('');
+        return '<' + tag + cls + '>' + lis + '</' + tag + '>';
+      }
+      if (block.type === 'table') {
+        var ths = block.header.map(function (h) { return '<th>' + renderInlineMarkdown(h) + '</th>'; }).join('');
+        var trs = block.rows.map(function (r) {
+          return '<tr>' + r.map(function (c) { return '<td>' + renderInlineMarkdown(c) + '</td>'; }).join('') + '</tr>';
+        }).join('');
+        return '<table class="md-table"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table>';
+      }
+      return '<p>' + escapeHtml(block.raw) + '</p>';
+    }
+
+    function diffTables(oldTable, newTable) {
+      var maxCols = Math.max(oldTable.header.length, newTable.header.length);
+      var ths = [];
+      for (var c = 0; c < maxCols; c++) {
+        var oh = oldTable.header[c] || '';
+        var nh = newTable.header[c] || '';
+        if (oh === nh) {
+          ths.push('<th>' + renderInlineMarkdown(nh) + '</th>');
+        } else {
+          ths.push('<th class="tbl-cell-mod">' + renderInlineWordDiff(oh, nh).html + '</th>');
+        }
+      }
+
+      var oldRowKeys = oldTable.rows.map(function (r) { return r.join(' || '); });
+      var newRowKeys = newTable.rows.map(function (r) { return r.join(' || '); });
+      var rowEdits = DiffEngine._myersRaw(oldRowKeys, newRowKeys, function (a, b) { return a === b; });
+
+      var trs = [];
+      var idx = 0;
+      while (idx < rowEdits.length) {
+        var ed = rowEdits[idx];
+        if (ed.type === 'equal') {
+          var row = newTable.rows[ed.bIndex];
+          trs.push('<tr>' + row.map(function (cell) { return '<td>' + renderInlineMarkdown(cell) + '</td>'; }).join('') + '</tr>');
+          idx++;
+        } else if (ed.type === 'delete') {
+          var dels = [];
+          var inss = [];
+          while (idx < rowEdits.length && rowEdits[idx].type === 'delete') { dels.push(oldTable.rows[rowEdits[idx].aIndex]); idx++; }
+          while (idx < rowEdits.length && rowEdits[idx].type === 'insert') { inss.push(newTable.rows[rowEdits[idx].bIndex]); idx++; }
+
+          // Match deleted/inserted rows by first column or similarity
+          var usedIns = new Set();
+          for (var d = 0; d < dels.length; d++) {
+            var dRow = dels[d];
+            var bestJ = -1;
+            var bestScore = 0;
+            for (var j = 0; j < inss.length; j++) {
+              if (usedIns.has(j)) continue;
+              var iRow = inss[j];
+              var score = 0;
+              if (dRow[0] && iRow[0] && dRow[0] === iRow[0]) score += 0.6;
+              var wd = DiffEngine.wordDiff(dRow.join(' '), iRow.join(' '));
+              score += wd.similarity * 0.4;
+              if (score > bestScore && score >= 0.35) {
+                bestScore = score;
+                bestJ = j;
+              }
+            }
+            if (bestJ !== -1) {
+              usedIns.add(bestJ);
+              var mRow = inss[bestJ];
+              var cols = Math.max(dRow.length, mRow.length, maxCols);
+              var cells = [];
+              for (var k = 0; k < cols; k++) {
+                var oc = dRow[k] || '';
+                var nc = mRow[k] || '';
+                if (oc === nc) {
+                  cells.push('<td>' + renderInlineMarkdown(nc) + '</td>');
+                } else {
+                  cells.push('<td class="tbl-cell-mod">' + renderInlineWordDiff(oc, nc).html + '</td>');
+                }
+              }
+              trs.push('<tr>' + cells.join('') + '</tr>');
+            } else {
+              trs.push('<tr class="tbl-row-del">' + dRow.map(function (cell) { return '<td>' + renderInlineMarkdown(cell) + '</td>'; }).join('') + '</tr>');
+            }
+          }
+          for (var j2 = 0; j2 < inss.length; j2++) {
+            if (!usedIns.has(j2)) {
+              trs.push('<tr class="tbl-row-add">' + inss[j2].map(function (cell) { return '<td>' + renderInlineMarkdown(cell) + '</td>'; }).join('') + '</tr>');
+            }
+          }
+        } else {
+          var aRow = newTable.rows[ed.bIndex];
+          trs.push('<tr class="tbl-row-add">' + aRow.map(function (cell) { return '<td>' + renderInlineMarkdown(cell) + '</td>'; }).join('') + '</tr>');
+          idx++;
+        }
+      }
+
+      return '<table class="md-table"><thead><tr>' + ths.join('') + '</tr></thead><tbody>' + trs.join('') + '</tbody></table>';
+    }
+
+    function diffLists(oldList, newList) {
+      var tag = newList.ordered ? 'ol' : 'ul';
+      var edits = DiffEngine._myersRaw(oldList.items, newList.items, function (a, b) { return a === b; });
+      var lis = [];
+      var idx = 0;
+      while (idx < edits.length) {
+        var ed = edits[idx];
+        if (ed.type === 'equal') {
+          lis.push('<li>' + renderCheckboxOrInline(newList.items[ed.bIndex]) + '</li>');
+          idx++;
+        } else if (ed.type === 'delete') {
+          var dels = [];
+          var inss = [];
+          while (idx < edits.length && edits[idx].type === 'delete') { dels.push(oldList.items[edits[idx].aIndex]); idx++; }
+          while (idx < edits.length && edits[idx].type === 'insert') { inss.push(newList.items[edits[idx].bIndex]); idx++; }
+          var pairs = Math.min(dels.length, inss.length);
+          for (var p = 0; p < pairs; p++) {
+            var wd = renderInlineWordDiff(dels[p], inss[p]);
+            if (wd.similarity >= 0.3) {
+              lis.push('<li>' + wd.html + '</li>');
+            } else {
+              lis.push('<li><del class="md-del">' + renderCheckboxOrInline(dels[p]) + '</del></li>');
+              lis.push('<li><ins class="md-ins">' + renderCheckboxOrInline(inss[p]) + '</ins></li>');
+            }
+          }
+          for (var p2 = pairs; p2 < dels.length; p2++) {
+            lis.push('<li><del class="md-del">' + renderCheckboxOrInline(dels[p2]) + '</del></li>');
+          }
+          for (var p3 = pairs; p3 < inss.length; p3++) {
+            lis.push('<li><ins class="md-ins">' + renderCheckboxOrInline(inss[p3]) + '</ins></li>');
+          }
+        } else {
+          lis.push('<li><ins class="md-ins">' + renderCheckboxOrInline(newList.items[ed.bIndex]) + '</ins></li>');
+          idx++;
+        }
+      }
+      return '<' + tag + '>' + lis.join('') + '</' + tag + '>';
+    }
+
+    function renderModifiedBlockPair(oldBlk, newBlk) {
+      if (oldBlk.type === 'heading' && newBlk.type === 'heading') {
+        var lvl = Math.min(6, Math.max(1, newBlk.level));
+        return '<h' + lvl + '>' + renderInlineWordDiff(oldBlk.text, newBlk.text).html + '</h' + lvl + '>';
+      }
+      if (oldBlk.type === 'paragraph' && newBlk.type === 'paragraph') {
+        return '<p>' + renderInlineWordDiff(oldBlk.text, newBlk.text).html + '</p>';
+      }
+      if (oldBlk.type === 'blockquote' && newBlk.type === 'blockquote') {
+        return '<blockquote>' + renderInlineWordDiff(oldBlk.text, newBlk.text).html + '</blockquote>';
+      }
+      if (oldBlk.type === 'table' && newBlk.type === 'table') {
+        return diffTables(oldBlk, newBlk);
+      }
+      if (oldBlk.type === 'list' && newBlk.type === 'list') {
+        return diffLists(oldBlk, newBlk);
+      }
+      if (oldBlk.type === 'code' && newBlk.type === 'code') {
+        return '<pre><code>' + renderInlineWordDiff(oldBlk.code, newBlk.code).html + '</code></pre>';
+      }
+      return '<div class="md-deleted-text">' + renderSingleBlock(oldBlk) + '</div><div>' + renderSingleBlock(newBlk) + '</div>';
+    }
+
+    function makeExcerpt(block) {
+      var firstLine = String(block.raw || '').split('\n')[0] || '';
+      return firstLine.slice(0, 160);
+    }
+
+    function diffMarkdownBlocks(oldMd, newMd) {
+      var oldBlocks = parseMarkdownBlocks(oldMd);
+      var newBlocks = parseMarkdownBlocks(newMd);
+      var oldKeys = oldBlocks.map(function (b) { return b.type + ':' + b.raw; });
+      var newKeys = newBlocks.map(function (b) { return b.type + ':' + b.raw; });
+      var edits = DiffEngine._myersRaw(oldKeys, newKeys, function (a, b) { return a === b; });
+
+      var out = [];
+      var blkIndex = 0;
+      var i = 0;
+
+      while (i < edits.length) {
+        var ed = edits[i];
+        if (ed.type === 'equal') {
+          var nb = newBlocks[ed.bIndex];
+          out.push({
+            blockIndex: blkIndex++,
+            status: 'equal',
+            type: nb.type,
+            side: 'after',
+            startLine: nb.startLine,
+            endLine: nb.endLine,
+            excerpt: makeExcerpt(nb),
+            html: renderSingleBlock(nb)
+          });
+          i++;
+        } else if (ed.type === 'delete') {
+          var dels = [];
+          var inss = [];
+          while (i < edits.length && edits[i].type === 'delete') { dels.push(oldBlocks[edits[i].aIndex]); i++; }
+          while (i < edits.length && edits[i].type === 'insert') { inss.push(newBlocks[edits[i].bIndex]); i++; }
+
+          // Order-preserving monotonic DP matching for blocks of same type
+          var nD = dels.length;
+          var nI = inss.length;
+          var simMatrix = [];
+          var singleTablePair = (
+            dels.filter(function (b) { return b.type === 'table'; }).length === 1 &&
+            inss.filter(function (b) { return b.type === 'table'; }).length === 1
+          );
+          for (var dIdx = 0; dIdx < nD; dIdx++) {
+            simMatrix[dIdx] = [];
+            for (var jIdx = 0; jIdx < nI; jIdx++) {
+              var sVal = -1;
+              if (dels[dIdx].type === inss[jIdx].type) {
+                var sim = DiffEngine.wordDiff(dels[dIdx].raw, inss[jIdx].raw).similarity;
+                if (sim >= 0.35 || (dels[dIdx].type === 'table' && singleTablePair)) {
+                  sVal = Math.max(sim, 0.35);
+                }
+              }
+              simMatrix[dIdx][jIdx] = sVal;
+            }
+          }
+
+          var dp = [];
+          for (var r = 0; r <= nD; r++) {
+            dp[r] = new Float64Array(nI + 1);
+          }
+          for (var r2 = nD - 1; r2 >= 0; r2--) {
+            for (var c2 = nI - 1; c2 >= 0; c2--) {
+              var best = Math.max(dp[r2 + 1][c2], dp[r2][c2 + 1]);
+              if (simMatrix[r2][c2] >= 0) {
+                var cand = simMatrix[r2][c2] + 0.001 + dp[r2 + 1][c2 + 1];
+                if (cand > best) best = cand;
+              }
+              dp[r2][c2] = best;
+            }
+          }
+
+          var matchedPairs = [];
+          var pr = 0;
+          var pc = 0;
+          while (pr < nD && pc < nI) {
+            if (simMatrix[pr][pc] >= 0 && Math.abs(dp[pr][pc] - (simMatrix[pr][pc] + 0.001 + dp[pr + 1][pc + 1])) < 1e-9) {
+              matchedPairs.push([pr, pc]);
+              pr++;
+              pc++;
+            } else if (dp[pr + 1][pc] >= dp[pr][pc + 1]) {
+              pr++;
+            } else {
+              pc++;
+            }
+          }
+
+          var dc = 0;
+          var jc = 0;
+          for (var mp = 0; mp <= matchedPairs.length; mp++) {
+            var dStop = mp < matchedPairs.length ? matchedPairs[mp][0] : nD;
+            var jStop = mp < matchedPairs.length ? matchedPairs[mp][1] : nI;
+
+            while (dc < dStop) {
+              var ob = dels[dc++];
+              out.push({
+                blockIndex: blkIndex++,
+                status: 'deleted',
+                type: ob.type,
+                side: 'before',
+                startLine: ob.startLine,
+                endLine: ob.endLine,
+                excerpt: makeExcerpt(ob),
+                html: renderSingleBlock(ob, 'md-deleted-text')
+              });
+            }
+            while (jc < jStop) {
+              var ab = inss[jc++];
+              out.push({
+                blockIndex: blkIndex++,
+                status: 'added',
+                type: ab.type,
+                side: 'after',
+                startLine: ab.startLine,
+                endLine: ab.endLine,
+                excerpt: makeExcerpt(ab),
+                html: renderSingleBlock(ab)
+              });
+            }
+            if (mp < matchedPairs.length) {
+              var mob = dels[dc++];
+              var mnb = inss[jc++];
+              out.push({
+                blockIndex: blkIndex++,
+                status: 'modified',
+                type: mnb.type,
+                side: 'after',
+                startLine: mnb.startLine,
+                endLine: mnb.endLine,
+                oldStartLine: mob.startLine,
+                excerpt: makeExcerpt(mnb),
+                html: renderModifiedBlockPair(mob, mnb)
+              });
+            }
+          }
+        } else {
+          var addBlk = newBlocks[ed.bIndex];
+          out.push({
+            blockIndex: blkIndex++,
+            status: 'added',
+            type: addBlk.type,
+            side: 'after',
+            startLine: addBlk.startLine,
+            endLine: addBlk.endLine,
+            excerpt: makeExcerpt(addBlk),
+            html: renderSingleBlock(addBlk)
+          });
+          i++;
+        }
+      }
+      return out;
+    }
+
+    function buildVisualHunks(blocks, contextBlocks) {
+      var ctx = typeof contextBlocks === 'number' ? contextBlocks : 1;
+      var changeIndices = [];
+      for (var i = 0; i < blocks.length; i++) {
+        if (blocks[i].status !== 'equal') changeIndices.push(i);
+      }
+      if (changeIndices.length === 0) {
+        return blocks.length > 0 ? [{ type: 'collapsed', id: 'vhunk_0', count: blocks.length, blocks: blocks.slice() }] : [];
+      }
+
+      var keep = new Uint8Array(blocks.length);
+      for (var c = 0; c < changeIndices.length; c++) {
+        var idx = changeIndices[c];
+        var from = Math.max(0, idx - ctx);
+        var to = Math.min(blocks.length - 1, idx + ctx);
+        for (var k = from; k <= to; k++) keep[k] = 1;
+      }
+
+      var items = [];
+      var j = 0;
+      var hunkCounter = 0;
+      while (j < blocks.length) {
+        if (keep[j]) {
+          items.push({ type: 'block', block: blocks[j] });
+          j++;
+        } else {
+          var collapsedBlocks = [];
+          while (j < blocks.length && !keep[j]) {
+            collapsedBlocks.push(blocks[j]);
+            j++;
+          }
+          if (collapsedBlocks.length < 2) {
+            for (var x = 0; x < collapsedBlocks.length; x++) {
+              items.push({ type: 'block', block: collapsedBlocks[x] });
+            }
+          } else {
+            items.push({
+              type: 'collapsed',
+              id: 'vhunk_' + (hunkCounter++),
+              count: collapsedBlocks.length,
+              blocks: collapsedBlocks
+            });
+          }
+        }
+      }
+      return items;
+    }
+
+    return {
+      escapeHtml: escapeHtml,
+      sanitizeUrl: sanitizeUrl,
+      renderInlineMarkdown: renderInlineMarkdown,
+      renderInlineWordDiff: renderInlineWordDiff,
+      parseMarkdownBlocks: parseMarkdownBlocks,
+      diffTables: diffTables,
+      diffMarkdownBlocks: diffMarkdownBlocks,
+      buildVisualHunks: buildVisualHunks
+    };
+  })();
+
+  /* ========================================================================
+   * 3. FOLDER LOADER (1-Folder Bundle Detection + Comparison + Browser IO)
+   * ======================================================================== */
+  var FolderLoader = (function () {
+    var BEFORE_ALIASES = ['antes', 'before', 'old', 'v1', 'anterior'];
+    var AFTER_ALIASES = ['despues', 'after', 'new', 'v2', 'nuevo', 'nueva'];
+    var FEEDBACK_ALIASES = ['feedback', 'comentarios', 'comments', 'reviews'];
+
+    var BINARY_EXT_RE = /\.(png|jpg|jpeg|gif|webp|bmp|ico|svgz|pdf|zip|rar|7z|tar|gz|exe|dll|so|dylib|bin|docx|xlsx|pptx|odt|ods|mp3|mp4|wav|avi|mov|woff|woff2|ttf|eot)$/i;
+    var MARKDOWN_EXT_RE = /\.(md|markdown|mdx)$/i;
+    var TEXT_EXT_RE = /\.(md|markdown|mdx|txt|csv|tsv|json|yml|yaml|xml|html|htm|css|js|mjs|ts|ini|conf|log|cmd|sh|ps1)$/i;
+
+    function normalizePath(p) {
+      return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+    }
+
+    function stripAccents(s) {
+      return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    }
+
+    function isIgnoredPath(path) {
+      var norm = normalizePath(path);
+      var parts = norm.split('/');
+      for (var i = 0; i < parts.length; i++) {
+        var seg = parts[i].toLowerCase();
+        if (seg === '.git' || seg === 'node_modules' || seg === '.ds_store' || seg === 'thumbs.db' || seg === 'desktop.ini') {
+          return true;
+        }
+      }
+      return BINARY_EXT_RE.test(norm);
+    }
+
+    function isBinaryContent(str) {
+      return typeof str === 'string' && str.indexOf('\u0000') !== -1;
+    }
+
+    function isMarkdownFile(path) {
+      return MARKDOWN_EXT_RE.test(path);
+    }
+
+    function isSupportedTextFile(path) {
+      return TEXT_EXT_RE.test(path);
+    }
+
+    function classifyBundleEntries(entries) {
+      var cleaned = [];
+      for (var i = 0; i < entries.length; i++) {
+        var e = entries[i];
+        var p = normalizePath(e.relativePath);
+        if (!p || isIgnoredPath(p)) continue;
+        cleaned.push({ relativePath: p, text: e.text });
+      }
+
+      // Detect if all entries share a common root folder prefix (typical of webkitdirectory / drag-drop)
+      var rootName = '';
+      if (cleaned.length > 0) {
+        var firstParts = cleaned[0].relativePath.split('/');
+        if (firstParts.length > 1) {
+          var candidate = firstParts[0];
+          var candLower = stripAccents(candidate);
+          var isDirectSpecial =
+            BEFORE_ALIASES.indexOf(candLower) !== -1 ||
+            AFTER_ALIASES.indexOf(candLower) !== -1 ||
+            FEEDBACK_ALIASES.indexOf(candLower) !== -1;
+
+          if (!isDirectSpecial) {
+            var allShare = cleaned.every(function (item) {
+              return item.relativePath.indexOf(candidate + '/') === 0;
+            });
+            if (allShare) {
+              rootName = candidate;
+              cleaned = cleaned.map(function (item) {
+                return {
+                  relativePath: item.relativePath.slice(candidate.length + 1),
+                  text: item.text
+                };
+              });
+            }
+          }
+        }
+      }
+
+      var beforeMap = Object.create(null);
+      var afterMap = Object.create(null);
+      var feedbackJsonEntries = [];
+      var beforeLabel = 'antes';
+      var afterLabel = 'despues';
+      var feedbackFolderName = null;
+
+      for (var k = 0; k < cleaned.length; k++) {
+        var item = cleaned[k];
+        var slashIdx = item.relativePath.indexOf('/');
+        if (slashIdx === -1) continue; // Ignore root-level files like comparador.html, README.md, .cmd
+        var topFolder = item.relativePath.slice(0, slashIdx);
+        var restPath = item.relativePath.slice(slashIdx + 1);
+        if (!restPath) continue;
+
+        var topKey = stripAccents(topFolder);
+        if (BEFORE_ALIASES.indexOf(topKey) !== -1) {
+          beforeLabel = topFolder;
+          if (!isBinaryContent(item.text) && isSupportedTextFile(restPath)) {
+            beforeMap[restPath] = item.text;
+          }
+        } else if (AFTER_ALIASES.indexOf(topKey) !== -1) {
+          afterLabel = topFolder;
+          if (!isBinaryContent(item.text) && isSupportedTextFile(restPath)) {
+            afterMap[restPath] = item.text;
+          }
+        } else if (FEEDBACK_ALIASES.indexOf(topKey) !== -1) {
+          feedbackFolderName = topFolder;
+          if (/\.json$/i.test(restPath) && !isBinaryContent(item.text)) {
+            feedbackJsonEntries.push({ filename: restPath, rawText: item.text });
+          }
+        }
+      }
+
+      return {
+        rootName: rootName,
+        beforeLabel: beforeLabel,
+        afterLabel: afterLabel,
+        feedbackFolderName: feedbackFolderName,
+        beforeMap: beforeMap,
+        afterMap: afterMap,
+        feedbackJsonEntries: feedbackJsonEntries,
+        hasBeforeFolder: Object.keys(beforeMap).length > 0 || cleaned.some(function (x) { return BEFORE_ALIASES.indexOf(stripAccents(x.relativePath.split('/')[0])) !== -1; }),
+        hasAfterFolder: Object.keys(afterMap).length > 0 || cleaned.some(function (x) { return AFTER_ALIASES.indexOf(stripAccents(x.relativePath.split('/')[0])) !== -1; })
+      };
+    }
+
+    function computeComparison(beforeMap, afterMap, options) {
+      var opts = options || {};
+      var includeNonMd = !!opts.includeNonMd;
+      var ignoreWhitespace = !!opts.ignoreWhitespace;
+      var contextLines = typeof opts.contextLines === 'number' ? opts.contextLines : 3;
+
+      var allPathsSet = Object.create(null);
+      Object.keys(beforeMap || {}).forEach(function (p) { allPathsSet[p] = true; });
+      Object.keys(afterMap || {}).forEach(function (p) { allPathsSet[p] = true; });
+
+      var paths = Object.keys(allPathsSet).filter(function (p) {
+        return includeNonMd ? isSupportedTextFile(p) : isMarkdownFile(p);
+      }).sort(function (a, b) { return a.localeCompare(b, 'es'); });
+
+      var files = [];
+      var stats = {
+        totalFiles: 0,
+        changedFiles: 0,
+        modifiedFiles: 0,
+        addedFiles: 0,
+        deletedFiles: 0,
+        unchangedFiles: 0,
+        totalAdditions: 0,
+        totalDeletions: 0
+      };
+
+      for (var i = 0; i < paths.length; i++) {
+        var path = paths[i];
+        var inBefore = Object.prototype.hasOwnProperty.call(beforeMap || {}, path);
+        var inAfter = Object.prototype.hasOwnProperty.call(afterMap || {}, path);
+        var oldText = inBefore ? beforeMap[path] : '';
+        var newText = inAfter ? afterMap[path] : '';
+
+        var ops = DiffEngine.diffLines(oldText, newText, { ignoreWhitespace: ignoreWhitespace });
+        var annotatedOps = DiffEngine.annotateWordDiffs(ops);
+        var additions = 0;
+        var deletions = 0;
+        for (var j = 0; j < annotatedOps.length; j++) {
+          if (annotatedOps[j].type === 'insert') additions++;
+          else if (annotatedOps[j].type === 'delete') deletions++;
+        }
+
+        var status;
+        if (!inBefore && inAfter) {
+          status = 'added';
+          stats.addedFiles++;
+          stats.changedFiles++;
+        } else if (inBefore && !inAfter) {
+          status = 'deleted';
+          stats.deletedFiles++;
+          stats.changedFiles++;
+        } else if (additions > 0 || deletions > 0) {
+          status = 'modified';
+          stats.modifiedFiles++;
+          stats.changedFiles++;
+        } else {
+          status = 'unchanged';
+          stats.unchangedFiles++;
+        }
+
+        stats.totalFiles++;
+        stats.totalAdditions += additions;
+        stats.totalDeletions += deletions;
+
+        var splitRows = DiffEngine.buildSplitRows(annotatedOps);
+        files.push({
+          path: path,
+          isMarkdown: isMarkdownFile(path),
+          status: status,
+          oldText: oldText,
+          newText: newText,
+          additions: additions,
+          deletions: deletions,
+          ops: annotatedOps,
+          hunks: DiffEngine.buildHunks(annotatedOps, contextLines),
+          splitRows: splitRows,
+          splitHunks: DiffEngine.buildSplitHunks(splitRows, contextLines)
+        });
+      }
+
+      return { files: files, stats: stats };
+    }
+
+    // Browser FileSystemHandle recursive traversal (supports saving directly back to feedback/)
+    async function readFromDirectoryHandle(dirHandle, prefix) {
+      var entries = [];
+      var base = prefix ? prefix + '/' : '';
+      for await (var pair of dirHandle.entries()) {
+        var name = pair[0];
+        var handle = pair[1];
+        var rel = base + name;
+        if (isIgnoredPath(rel)) continue;
+        if (handle.kind === 'directory') {
+          var sub = await readFromDirectoryHandle(handle, rel);
+          for (var i = 0; i < sub.length; i++) entries.push(sub[i]);
+        } else if (handle.kind === 'file') {
+          if (isSupportedTextFile(rel) || /\.json$/i.test(rel)) {
+            var file = await handle.getFile();
+            if (file.size <= 5 * 1024 * 1024) {
+              var text = await file.text();
+              entries.push({ relativePath: rel, text: text });
+            }
+          }
+        }
+      }
+      return entries;
+    }
+
+    function readAllDirectoryEntries(reader) {
+      return new Promise(function (resolve, reject) {
+        var all = [];
+        function nextBatch() {
+          reader.readEntries(function (batch) {
+            if (!batch || batch.length === 0) resolve(all);
+            else {
+              for (var i = 0; i < batch.length; i++) all.push(batch[i]);
+              nextBatch();
+            }
+          }, reject);
+        }
+        nextBatch();
+      });
+    }
+
+    async function readFromWebkitEntry(entry, prefix) {
+      var rel = prefix ? prefix + '/' + entry.name : entry.name;
+      if (isIgnoredPath(rel)) return [];
+      if (entry.isFile) {
+        if (!isSupportedTextFile(rel) && !/\.json$/i.test(rel)) return [];
+        return new Promise(function (resolve) {
+          entry.file(function (file) {
+            if (file.size > 5 * 1024 * 1024) { resolve([]); return; }
+            file.text().then(function (text) {
+              resolve([{ relativePath: rel, text: text }]);
+            }).catch(function () { resolve([]); });
+          }, function () { resolve([]); });
+        });
+      }
+      if (entry.isDirectory) {
+        var reader = entry.createReader();
+        var children = await readAllDirectoryEntries(reader);
+        var collected = [];
+        for (var i = 0; i < children.length; i++) {
+          var sub = await readFromWebkitEntry(children[i], rel);
+          for (var j = 0; j < sub.length; j++) collected.push(sub[j]);
+        }
+        return collected;
+      }
+      return [];
+    }
+
+    async function readFromFileList(fileList, stripFirstFolder) {
+      var entries = [];
+      for (var i = 0; i < fileList.length; i++) {
+        var f = fileList[i];
+        var rel = normalizePath(f.webkitRelativePath || f.name);
+        if (stripFirstFolder && rel.indexOf('/') !== -1) {
+          rel = rel.slice(rel.indexOf('/') + 1);
+        }
+        if (!rel || isIgnoredPath(rel)) continue;
+        if (!isSupportedTextFile(rel) && !/\.json$/i.test(rel)) continue;
+        if (f.size > 5 * 1024 * 1024) continue;
+        var text = await f.text();
+        entries.push({ relativePath: rel, text: text });
+      }
+      return entries;
+    }
+
+    async function readFeedbackFromDirectoryHandle(rootDirHandle) {
+      if (!rootDirHandle || typeof rootDirHandle.entries !== 'function') return [];
+      var jsonEntries = [];
+      for await (var pair of rootDirHandle.entries()) {
+        var name = pair[0];
+        var handle = pair[1];
+        if (handle && handle.kind === 'directory' && FEEDBACK_ALIASES.indexOf(stripAccents(name)) !== -1) {
+          var sub = await readFromDirectoryHandle(handle, '');
+          for (var i = 0; i < sub.length; i++) {
+            if (/\.json$/i.test(sub[i].relativePath)) {
+              jsonEntries.push({ filename: sub[i].relativePath, rawText: sub[i].text });
+            }
+          }
+        }
+      }
+      return jsonEntries;
+    }
+
+    return {
+      normalizePath: normalizePath,
+      stripAccents: stripAccents,
+      isIgnoredPath: isIgnoredPath,
+      isBinaryContent: isBinaryContent,
+      isMarkdownFile: isMarkdownFile,
+      isSupportedTextFile: isSupportedTextFile,
+      classifyBundleEntries: classifyBundleEntries,
+      computeComparison: computeComparison,
+      readFromDirectoryHandle: readFromDirectoryHandle,
+      readFeedbackFromDirectoryHandle: readFeedbackFromDirectoryHandle,
+      readFromWebkitEntry: readFromWebkitEntry,
+      readFromFileList: readFromFileList
+    };
+  })();
+
+  /* ========================================================================
+   * 4. FEEDBACK MANAGER (Multi-Reviewer N-JSON + Author Detection + Dirty Guard)
+   * ======================================================================== */
+  var FeedbackManager = (function () {
+    var AUTHOR_STORAGE_KEY = 'comparador_reviewer_name';
+    var CATEGORIES = {
+      suggestion: { label: 'Sugerencia', cls: 'cat-suggestion' },
+      question:   { label: 'Duda',       cls: 'cat-question' },
+      blocker:    { label: 'Bloqueante', cls: 'cat-blocker' },
+      approval:   { label: 'Aprobado',   cls: 'cat-approval' }
+    };
+
+    function parseParamFromStr(str, key) {
+      if (!str) return '';
+      var clean = String(str).replace(/^[?#]/, '');
+      if (!clean) return '';
+      try {
+        var params = new URLSearchParams(clean);
+        var val = params.get(key);
+        return val ? val.trim() : '';
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function resolveInitialAuthor(locationObj, storage) {
+      var loc = locationObj || {};
+      var fromHash = parseParamFromStr(loc.hash, 'user');
+      if (fromHash) return { author: fromHash, source: 'url-param' };
+      var fromSearch = parseParamFromStr(loc.search, 'user');
+      if (fromSearch) return { author: fromSearch, source: 'url-param' };
+      if (storage && typeof storage.getItem === 'function') {
+        var stored = storage.getItem(AUTHOR_STORAGE_KEY);
+        if (stored && stored.trim()) return { author: stored.trim(), source: 'stored' };
+      }
+      return { author: '', source: 'none' };
+    }
+
+    function slugifyAuthor(author) {
+      var clean = FolderLoader.stripAccents(author || '')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      return clean || 'anonimo';
+    }
+
+    function buildFeedbackFilename(author, dateObj) {
+      var d = dateObj || new Date();
+      var yyyy = d.getFullYear();
+      var mm = String(d.getMonth() + 1).padStart(2, '0');
+      var dd = String(d.getDate()).padStart(2, '0');
+      return 'feedback_' + slugifyAuthor(author) + '_' + yyyy + '-' + mm + '-' + dd + '.json';
+    }
+
+    function createManager(opts) {
+      var options = opts || {};
+      var storage = options.storage || null;
+      var storageKey = options.storageKey || 'comparador_feedback_draft_v1';
+
+      var state = {
+        author: (options.initialAuthor || '').trim(),
+        comments: [],
+        reviewedPaths: new Set(),
+        dirty: false,
+        dirtyCount: 0,
+        loadedFiles: []
+      };
+
+      function persistDraft() {
+        if (!storage || typeof storage.setItem !== 'function') return;
+        try {
+          if (state.author) storage.setItem(AUTHOR_STORAGE_KEY, state.author);
+          storage.setItem(storageKey, JSON.stringify({
+            comments: state.comments,
+            reviewedPaths: Array.from(state.reviewedPaths),
+            dirty: state.dirty,
+            dirtyCount: state.dirtyCount
+          }));
+        } catch (e) { /* Ignore quota errors */ }
+      }
+
+      function restoreDraft() {
+        if (!storage || typeof storage.getItem !== 'function') return false;
+        try {
+          var raw = storage.getItem(storageKey);
+          if (!raw) return false;
+          var parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.comments)) state.comments = parsed.comments;
+          if (Array.isArray(parsed.reviewedPaths)) state.reviewedPaths = new Set(parsed.reviewedPaths);
+          state.dirty = !!parsed.dirty;
+          state.dirtyCount = Number(parsed.dirtyCount) || 0;
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function setAuthor(name) {
+        state.author = String(name || '').trim();
+        if (storage && typeof storage.setItem === 'function' && state.author) {
+          try { storage.setItem(AUTHOR_STORAGE_KEY, state.author); } catch (e) {}
+        }
+      }
+
+      function getAuthor() {
+        return state.author;
+      }
+
+      function addComment(data) {
+        var now = new Date().toISOString();
+        var cat = CATEGORIES[data.category] ? data.category : 'suggestion';
+        var comment = {
+          id: data.id || ('cmt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+          file: String(data.file || ''),
+          scope: data.scope || 'file',
+          side: data.side || null,
+          lineNumber: typeof data.lineNumber === 'number' ? data.lineNumber : null,
+          blockIndex: typeof data.blockIndex === 'number' ? data.blockIndex : null,
+          excerpt: String(data.excerpt || '').slice(0, 180),
+          category: cat,
+          author: String(data.author || state.author || 'Anónimo').trim() || 'Anónimo',
+          text: String(data.text || '').trim(),
+          createdAt: now,
+          updatedAt: now
+        };
+        state.comments.push(comment);
+        state.dirty = true;
+        state.dirtyCount++;
+        persistDraft();
+        return comment;
+      }
+
+      function updateComment(id, patch) {
+        for (var i = 0; i < state.comments.length; i++) {
+          if (state.comments[i].id === id) {
+            if (typeof patch.text === 'string') state.comments[i].text = patch.text.trim();
+            if (patch.category && CATEGORIES[patch.category]) state.comments[i].category = patch.category;
+            state.comments[i].updatedAt = new Date().toISOString();
+            state.dirty = true;
+            state.dirtyCount++;
+            persistDraft();
+            return state.comments[i];
+          }
+        }
+        return null;
+      }
+
+      function deleteComment(id) {
+        var before = state.comments.length;
+        state.comments = state.comments.filter(function (c) { return c.id !== id; });
+        if (state.comments.length !== before) {
+          state.dirty = true;
+          state.dirtyCount++;
+          persistDraft();
+          return true;
+        }
+        return false;
+      }
+
+      function toggleReviewed(path, forcedValue) {
+        var val = typeof forcedValue === 'boolean' ? forcedValue : !state.reviewedPaths.has(path);
+        if (val) state.reviewedPaths.add(path);
+        else state.reviewedPaths.delete(path);
+        state.dirty = true;
+        state.dirtyCount++;
+        persistDraft();
+        return val;
+      }
+
+      function isReviewed(path) {
+        return state.reviewedPaths.has(path);
+      }
+
+      function isDirty() {
+        return state.dirty;
+      }
+
+      function getDirtyCount() {
+        return state.dirtyCount;
+      }
+
+      function markSaved() {
+        state.dirty = false;
+        state.dirtyCount = 0;
+        persistDraft();
+      }
+
+      function clearAll() {
+        state.comments = [];
+        state.reviewedPaths = new Set();
+        state.dirty = false;
+        state.dirtyCount = 0;
+        state.loadedFiles = [];
+        persistDraft();
+      }
+
+      function getComments(filter) {
+        var f = filter || {};
+        return state.comments.filter(function (c) {
+          if (f.file && c.file !== f.file) return false;
+          if (f.author && f.author !== 'all' && c.author !== f.author) return false;
+          if (f.category && f.category !== 'all' && c.category !== f.category) return false;
+          return true;
+        });
+      }
+
+      function getAuthors() {
+        var set = Object.create(null);
+        for (var i = 0; i < state.comments.length; i++) {
+          set[state.comments[i].author] = true;
+        }
+        return Object.keys(set).sort(function (a, b) { return a.localeCompare(b, 'es'); });
+      }
+
+      function exportFeedbackJson(optsExport) {
+        var ex = optsExport || {};
+        var onlyCurrent = !!ex.onlyCurrentAuthor;
+        var currentAuthor = state.author || 'Anónimo';
+        var exportedComments = onlyCurrent
+          ? state.comments.filter(function (c) {
+              return FolderLoader.stripAccents(c.author) === FolderLoader.stripAccents(currentAuthor);
+            })
+          : state.comments.slice();
+
+        var byCategory = { suggestion: 0, question: 0, blocker: 0, approval: 0 };
+        for (var i = 0; i < exportedComments.length; i++) {
+          var cat = exportedComments[i].category;
+          if (Object.prototype.hasOwnProperty.call(byCategory, cat)) byCategory[cat]++;
+        }
+
+        return {
+          schemaVersion: '1.0',
+          exportedAt: new Date().toISOString(),
+          reviewer: currentAuthor,
+          reportMeta: ex.reportMeta || {},
+          summary: {
+            totalFiles: Number(ex.totalFiles) || 0,
+            reviewedFiles: state.reviewedPaths.size,
+            totalComments: exportedComments.length,
+            byCategory: byCategory
+          },
+          reviewedPaths: Array.from(state.reviewedPaths).sort(),
+          comments: exportedComments
+        };
+      }
+
+      function importFeedbackPayloads(payloads) {
+        var importedFiles = 0;
+        var addedComments = 0;
+        var updatedComments = 0;
+        var skippedInvalid = 0;
+
+        var byId = Object.create(null);
+        for (var i = 0; i < state.comments.length; i++) {
+          byId[state.comments[i].id] = state.comments[i];
+        }
+
+        for (var p = 0; p < payloads.length; p++) {
+          var item = payloads[p];
+          var data;
+          try {
+            data = typeof item.data === 'string' ? JSON.parse(item.data) : item.data;
+          } catch (e) {
+            skippedInvalid++;
+            continue;
+          }
+          if (!data || typeof data !== 'object' || !Array.isArray(data.comments)) {
+            skippedInvalid++;
+            continue;
+          }
+          importedFiles++;
+          if (item.filename && state.loadedFiles.indexOf(item.filename) === -1) {
+            state.loadedFiles.push(item.filename);
+          }
+          if (Array.isArray(data.reviewedPaths)) {
+            for (var r = 0; r < data.reviewedPaths.length; r++) {
+              if (typeof data.reviewedPaths[r] === 'string') {
+                state.reviewedPaths.add(data.reviewedPaths[r]);
+              }
+            }
+          }
+          for (var c = 0; c < data.comments.length; c++) {
+            var inc = data.comments[c];
+            if (!inc || !inc.id || typeof inc.text !== 'string') continue;
+            var normalized = {
+              id: String(inc.id),
+              file: String(inc.file || ''),
+              scope: inc.scope || 'file',
+              side: inc.side || null,
+              lineNumber: typeof inc.lineNumber === 'number' ? inc.lineNumber : null,
+              blockIndex: typeof inc.blockIndex === 'number' ? inc.blockIndex : null,
+              excerpt: String(inc.excerpt || '').slice(0, 180),
+              category: CATEGORIES[inc.category] ? inc.category : 'suggestion',
+              author: String(inc.author || data.reviewer || 'Anónimo'),
+              text: String(inc.text),
+              createdAt: inc.createdAt || new Date().toISOString(),
+              updatedAt: inc.updatedAt || inc.createdAt || new Date().toISOString()
+            };
+
+            var existing = byId[normalized.id];
+            if (!existing) {
+              byId[normalized.id] = normalized;
+              state.comments.push(normalized);
+              addedComments++;
+            } else if (String(normalized.updatedAt) > String(existing.updatedAt)) {
+              Object.assign(existing, normalized);
+              updatedComments++;
+            }
+          }
+        }
+
+        persistDraft();
+        return {
+          importedFiles: importedFiles,
+          addedComments: addedComments,
+          updatedComments: updatedComments,
+          skippedInvalid: skippedInvalid
+        };
+      }
+
+      function exportMarkdownSummary(optsMd) {
+        var o = optsMd || {};
+        var lines = ['# Resumen de Feedback y Comentarios', ''];
+        if (o.reportMeta && o.reportMeta.title) {
+          lines.push('**Revisión:** ' + o.reportMeta.title);
+        }
+        lines.push('**Total de comentarios:** ' + state.comments.length);
+        lines.push('**Archivos marcados como revisados:** ' + state.reviewedPaths.size);
+        lines.push('');
+
+        var byFile = Object.create(null);
+        for (var i = 0; i < state.comments.length; i++) {
+          var c = state.comments[i];
+          if (!byFile[c.file]) byFile[c.file] = [];
+          byFile[c.file].push(c);
+        }
+
+        var files = Object.keys(byFile).sort();
+        if (files.length === 0) {
+          lines.push('_No hay comentarios registrados todavía._');
+          return lines.join('\n');
+        }
+
+        for (var f = 0; f < files.length; f++) {
+          var fp = files[f];
+          lines.push('## 📄 ' + fp);
+          lines.push('');
+          var list = byFile[fp];
+          for (var j = 0; j < list.length; j++) {
+            var cm = list[j];
+            var catLabel = (CATEGORIES[cm.category] || CATEGORIES.suggestion).label;
+            var loc = cm.lineNumber ? ' (Línea ' + cm.lineNumber + ')' : ' (Comentario general)';
+            lines.push('- **[' + catLabel + ']** _' + cm.author + '_' + loc + ': ' + cm.text);
+            if (cm.excerpt) {
+              lines.push('  > `' + cm.excerpt + '`');
+            }
+          }
+          lines.push('');
+        }
+        return lines.join('\n');
+      }
+
+      return {
+        setAuthor: setAuthor,
+        getAuthor: getAuthor,
+        addComment: addComment,
+        updateComment: updateComment,
+        deleteComment: deleteComment,
+        toggleReviewed: toggleReviewed,
+        isReviewed: isReviewed,
+        getReviewedPaths: function () { return Array.from(state.reviewedPaths); },
+        isDirty: isDirty,
+        getDirtyCount: getDirtyCount,
+        markSaved: markSaved,
+        clearAll: clearAll,
+        restoreDraft: restoreDraft,
+        getComments: getComments,
+        getAuthors: getAuthors,
+        getLoadedFiles: function () { return state.loadedFiles.slice(); },
+        exportFeedbackJson: exportFeedbackJson,
+        importFeedbackPayloads: importFeedbackPayloads,
+        exportMarkdownSummary: exportMarkdownSummary
+      };
+    }
+
+    return {
+      CATEGORIES: CATEGORIES,
+      AUTHOR_STORAGE_KEY: AUTHOR_STORAGE_KEY,
+      resolveInitialAuthor: resolveInitialAuthor,
+      slugifyAuthor: slugifyAuthor,
+      buildFeedbackFilename: buildFeedbackFilename,
+      createManager: createManager
+    };
+  })();
+
+  /* ========================================================================
+   * 5. SNAPSHOT EXPORTER (Self-Contained Report HTML Builder)
+   * ======================================================================== */
+  var SnapshotExporter = (function () {
+    function escapeJsonForScriptTag(obj) {
+      return JSON.stringify(obj)
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+    }
+
+    function buildSnapshotHtml(shellHtml, snapshotData) {
+      var safeJson = escapeJsonForScriptTag(snapshotData);
+      var replaced = false;
+      var out = String(shellHtml).replace(
+        /<script id="embedded-diff-data" type="application\/json">[\s\S]*?<\/script>/i,
+        function () {
+          replaced = true;
+          return '<script id="embedded-diff-data" type="application/json">' + safeJson + '<' + '/script>';
+        }
+      );
+      if (!replaced) {
+        throw new Error('No se encontró la etiqueta #embedded-diff-data en la plantilla HTML.');
+      }
+      return out;
+    }
+
+    function parseEmbeddedSnapshotFromHtml(htmlString) {
+      var m = String(htmlString).match(/<script id="embedded-diff-data" type="application\/json">([\s\S]*?)<\/script>/i);
+      if (!m) return null;
+      var raw = m[1].trim();
+      if (!raw || raw === 'null') return null;
+      return JSON.parse(raw);
+    }
+
+    return {
+      escapeJsonForScriptTag: escapeJsonForScriptTag,
+      buildSnapshotHtml: buildSnapshotHtml,
+      parseEmbeddedSnapshotFromHtml: parseEmbeddedSnapshotFromHtml
+    };
+  })();
+
+  /* ========================================================================
+   * EXPOSE API FOR TESTING & INSPECTION
+   * ======================================================================== */
+  root.__COMPARADOR_API__ = {
+    VERSION: VERSION,
+    DiffEngine: DiffEngine,
+    MarkdownVisualDiff: MarkdownVisualDiff,
+    FolderLoader: FolderLoader,
+    FeedbackManager: FeedbackManager,
+    SnapshotExporter: SnapshotExporter,
+    getInitialShellHtml: function () { return INITIAL_SHELL_HTML; }
+  };
+
+  /* ========================================================================
+   * 6. BROWSER UI APPLICATION
+   * ======================================================================== */
+  function initApp() {
+    var $ = function (id) { return document.getElementById(id); };
+    var safeStorage = null;
+    try { safeStorage = window.localStorage; } catch (e) { safeStorage = null; }
+
+    var authorInit = FeedbackManager.resolveInitialAuthor(window.location, safeStorage);
+    var feedbackMgr = FeedbackManager.createManager({
+      initialAuthor: authorInit.author,
+      storage: safeStorage
+    });
+
+    var appState = {
+      beforeMap: null,
+      afterMap: null,
+      beforeLabel: 'antes',
+      afterLabel: 'despues',
+      rootName: '',
+      rootDirHandle: null,
+      comparison: null,
+      activePath: null,
+      viewMode: 'visual', // 'visual' | 'split' | 'unified'
+      fullContext: true,
+      ignoreWhitespace: false,
+      includeNonMd: false,
+      filterStatus: 'changed',
+      searchQuery: '',
+      expandedHunks: new Set(),
+      expandedThreads: new Set(),
+      openComposer: null, // { scope, side, lineNumber, blockIndex, excerpt }
+      editingCommentId: null,
+      reportMeta: null,
+      isSnapshotMode: false,
+      manualBeforeMap: null,
+      manualAfterMap: null,
+      activeChangeIndex: -1
+    };
+
+    // Theme handling
+    var savedTheme = safeStorage ? safeStorage.getItem('comparador_theme') : null;
+    if (savedTheme === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }
+
+    function toggleTheme() {
+      var cur = document.documentElement.getAttribute('data-theme');
+      var next = cur === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      if (safeStorage) {
+        try { safeStorage.setItem('comparador_theme', next); } catch (e) {}
+      }
+    }
+
+    function showToast(msg) {
+      var box = $('toast-container');
+      var el = document.createElement('div');
+      el.className = 'toast';
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(function () {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 3600);
+    }
+
+    function downloadTextFile(filename, content, mime) {
+      var blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    }
+
+    // Warn before closing tab/reloading if unsaved feedback exists
+    window.addEventListener('beforeunload', function (e) {
+      if (feedbackMgr.isDirty()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+
+    function syncAuthorUI() {
+      var name = feedbackMgr.getAuthor();
+      $('landing-author-input').value = name;
+      $('topbar-author-name').textContent = name || 'Definir nombre';
+    }
+
+    function syncDirtyUI() {
+      var ind = $('dirty-indicator');
+      var badge = $('total-comments-badge');
+      badge.textContent = String(feedbackMgr.getComments().length);
+
+      if (!appState.comparison) {
+        ind.classList.add('hidden');
+        return;
+      }
+      ind.classList.remove('hidden');
+      if (feedbackMgr.isDirty()) {
+        ind.className = 'pill pill-dirty';
+        ind.textContent = '● Sin guardar (' + feedbackMgr.getDirtyCount() + ')';
+        $('btn-save-feedback').className = 'btn btn-sm btn-warning';
+      } else {
+        ind.className = 'pill pill-saved';
+        ind.textContent = '✓ Guardado';
+        $('btn-save-feedback').className = 'btn btn-sm btn-success';
+      }
+    }
+
+    function ensureAuthorName(onReady) {
+      if (feedbackMgr.getAuthor()) {
+        onReady(feedbackMgr.getAuthor());
+        return;
+      }
+      openAuthorModal(onReady);
+    }
+
+    var pendingAuthorCallback = null;
+    function openAuthorModal(cb) {
+      pendingAuthorCallback = cb || null;
+      $('modal-author-input').value = feedbackMgr.getAuthor();
+      $('modal-author').classList.remove('hidden');
+      setTimeout(function () { $('modal-author-input').focus(); }, 30);
+    }
+
+    function recomputeAndRender(keepActivePath) {
+      appState.comparison = FolderLoader.computeComparison(appState.beforeMap, appState.afterMap, {
+        includeNonMd: appState.includeNonMd,
+        ignoreWhitespace: appState.ignoreWhitespace
+      });
+
+      var stats = appState.comparison.stats;
+      $('global-stats').textContent =
+        stats.changedFiles + ' con cambios · +' + stats.totalAdditions + ' -' + stats.totalDeletions;
+      $('global-stats').className = stats.changedFiles > 0 ? 'pill pill-mod' : 'pill pill-eq';
+
+      var filtered = getFilteredFiles();
+      if (!keepActivePath || !appState.comparison.files.some(function (f) { return f.path === appState.activePath; })) {
+        appState.activePath = filtered.length > 0
+          ? filtered[0].path
+          : (appState.comparison.files[0] ? appState.comparison.files[0].path : null);
+      }
+      appState.activeChangeIndex = -1;
+
+      renderSidebar();
+      renderActiveFile();
+      renderDrawerComments();
+      syncDirtyUI();
+    }
+
+    function loadBundleEntries(entries, dirHandle) {
+      var bundle = FolderLoader.classifyBundleEntries(entries);
+      if (!bundle.hasBeforeFolder && !bundle.hasAfterFolder) {
+        showToast('No se encontraron las subcarpetas "antes/" ni "despues/" dentro de la carpeta elegida.');
+        return false;
+      }
+
+      appState.rootDirHandle = dirHandle || null;
+      appState.rootName = bundle.rootName;
+      appState.beforeMap = bundle.beforeMap;
+      appState.afterMap = bundle.afterMap;
+      appState.beforeLabel = bundle.beforeLabel;
+      appState.afterLabel = bundle.afterLabel;
+      appState.isSnapshotMode = false;
+      appState.reportMeta = { title: bundle.rootName || 'Revisión de cambios' };
+      appState.expandedHunks.clear();
+      appState.expandedThreads.clear();
+      appState.openComposer = null;
+
+      feedbackMgr.clearAll();
+      if (bundle.feedbackJsonEntries.length > 0) {
+        var payloads = bundle.feedbackJsonEntries.map(function (it) {
+          return { filename: it.filename, data: it.rawText };
+        });
+        var res = feedbackMgr.importFeedbackPayloads(payloads);
+        if (res.importedFiles > 0) {
+          showToast('Cargados ' + res.importedFiles + ' ficheros de feedback (' + res.addedComments + ' comentarios).');
+        }
+      }
+
+      $('landing-view').classList.add('hidden');
+      $('workspace-view').classList.remove('hidden');
+      $('snapshot-banner').classList.add('hidden');
+      $('topbar-title').textContent = bundle.rootName || 'Comparador Markdown';
+      $('btn-reload-feedback').classList.toggle('hidden', !appState.rootDirHandle);
+
+      recomputeAndRender(false);
+      return true;
+    }
+
+    // Handle single folder selection
+    async function pickReviewFolder() {
+      var typedAuthor = $('landing-author-input').value.trim();
+      if (typedAuthor) feedbackMgr.setAuthor(typedAuthor);
+
+      if (typeof window.showDirectoryPicker === 'function') {
+        var handle = null;
+        try {
+          handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          try {
+            handle = await window.showDirectoryPicker({ mode: 'read' });
+          } catch (err2) {
+            if (err2 && err2.name === 'AbortError') return;
+            handle = null;
+          }
+        }
+        if (handle) {
+          try {
+            var entries = await FolderLoader.readFromDirectoryHandle(handle, '');
+            loadBundleEntries(entries, handle);
+            return;
+          } catch (e) {
+            showToast('No se pudo leer la carpeta seleccionada: ' + e.message);
+            return;
+          }
+        }
+      }
+      // Fallback to <input webkitdirectory>
+      $('input-bundle-dir').value = '';
+      $('input-bundle-dir').click();
+    }
+
+    async function handleDropItems(dataTransfer) {
+      var typedAuthor = $('landing-author-input').value.trim();
+      if (typedAuthor) feedbackMgr.setAuthor(typedAuthor);
+
+      var items = dataTransfer.items;
+      if (items && items.length > 0) {
+        // Try FileSystemHandle first so we get write access to feedback/ if allowed
+        var firstItem = items[0];
+        if (typeof firstItem.getAsFileSystemHandle === 'function') {
+          try {
+            var handle = await firstItem.getAsFileSystemHandle();
+            if (handle && handle.kind === 'directory') {
+              var entries = await FolderLoader.readFromDirectoryHandle(handle, '');
+              loadBundleEntries(entries, handle);
+              return;
+            }
+          } catch (e) { /* Fall through to webkitGetAsEntry */ }
+        }
+        if (typeof firstItem.webkitGetAsEntry === 'function') {
+          var allEntries = [];
+          for (var i = 0; i < items.length; i++) {
+            var entry = items[i].webkitGetAsEntry();
+            if (entry) {
+              var sub = await FolderLoader.readFromWebkitEntry(entry, '');
+              for (var j = 0; j < sub.length; j++) allEntries.push(sub[j]);
+            }
+          }
+          if (allEntries.length > 0) {
+            loadBundleEntries(allEntries, null);
+            return;
+          }
+        }
+      }
+      if (dataTransfer.files && dataTransfer.files.length > 0) {
+        var fEntries = await FolderLoader.readFromFileList(dataTransfer.files, false);
+        loadBundleEntries(fEntries, null);
+      }
+    }
+
+    function getFilteredFiles() {
+      if (!appState.comparison) return [];
+      var q = appState.searchQuery.trim().toLowerCase();
+      return appState.comparison.files.filter(function (f) {
+        if (q && f.path.toLowerCase().indexOf(q) === -1) return false;
+        if (appState.filterStatus === 'changed') return f.status !== 'unchanged';
+        if (appState.filterStatus === 'modified') return f.status === 'modified';
+        if (appState.filterStatus === 'added') return f.status === 'added';
+        if (appState.filterStatus === 'deleted') return f.status === 'deleted';
+        return true;
+      });
+    }
+
+    function renderSidebar() {
+      var list = getFilteredFiles();
+      var treeEl = $('file-tree');
+      treeEl.innerHTML = '';
+
+      var allFiles = appState.comparison ? appState.comparison.files : [];
+      var reviewedCount = 0;
+      for (var r = 0; r < allFiles.length; r++) {
+        if (feedbackMgr.isReviewed(allFiles[r].path)) reviewedCount++;
+      }
+      $('review-progress-text').textContent = reviewedCount + ' / ' + allFiles.length;
+      var pct = allFiles.length ? Math.round((reviewedCount / allFiles.length) * 100) : 0;
+      $('review-progress-fill').style.width = pct + '%';
+
+      if (list.length === 0) {
+        treeEl.innerHTML = '<div class="empty-state" style="padding:24px 10px;">No hay archivos con este filtro.</div>';
+        return;
+      }
+
+      var lastFolder = null;
+      for (var i = 0; i < list.length; i++) {
+        var file = list[i];
+        var slashIdx = file.path.lastIndexOf('/');
+        var folder = slashIdx !== -1 ? file.path.slice(0, slashIdx) : '';
+        var baseName = slashIdx !== -1 ? file.path.slice(slashIdx + 1) : file.path;
+
+        if (folder !== lastFolder) {
+          lastFolder = folder;
+          if (folder) {
+            var fld = document.createElement('div');
+            fld.className = 'tree-folder-label';
+            fld.textContent = '📁 ' + folder;
+            treeEl.appendChild(fld);
+          }
+        }
+
+        var item = document.createElement('div');
+        item.className = 'file-item' + (file.path === appState.activePath ? ' active' : '');
+        item.dataset.path = file.path;
+
+        var badge = document.createElement('span');
+        var stMap = { modified: ['M', 'status-M'], added: ['A', 'status-A'], deleted: ['D', 'status-D'], unchanged: ['=', 'status-U'] };
+        var stInfo = stMap[file.status];
+        badge.className = 'status-badge ' + stInfo[1];
+        badge.textContent = stInfo[0];
+
+        var revChk = document.createElement('input');
+        revChk.type = 'checkbox';
+        revChk.checked = feedbackMgr.isReviewed(file.path);
+        revChk.title = 'Marcar como revisado';
+        revChk.addEventListener('click', (function (p) {
+          return function (ev) {
+            ev.stopPropagation();
+            feedbackMgr.toggleReviewed(p, ev.target.checked);
+            if (appState.activePath === p) $('chk-file-reviewed').checked = ev.target.checked;
+            renderSidebar();
+            syncDirtyUI();
+          };
+        })(file.path));
+
+        var nameSpan = document.createElement('span');
+        nameSpan.className = 'file-name';
+        nameSpan.textContent = baseName;
+        nameSpan.title = file.path;
+
+        var metrics = document.createElement('span');
+        metrics.className = 'file-metrics';
+        if (file.additions > 0) {
+          var sAdd = document.createElement('span');
+          sAdd.className = 'c-add';
+          sAdd.textContent = '+' + file.additions;
+          metrics.appendChild(sAdd);
+        }
+        if (file.deletions > 0) {
+          var sDel = document.createElement('span');
+          sDel.className = 'c-del';
+          sDel.textContent = '-' + file.deletions;
+          metrics.appendChild(sDel);
+        }
+        var cCount = feedbackMgr.getComments({ file: file.path }).length;
+        if (cCount > 0) {
+          var cBadge = document.createElement('span');
+          cBadge.className = 'comment-count-badge';
+          cBadge.textContent = '💬 ' + cCount;
+          metrics.appendChild(cBadge);
+        }
+
+        item.appendChild(badge);
+        item.appendChild(revChk);
+        item.appendChild(nameSpan);
+        item.appendChild(metrics);
+        item.addEventListener('click', (function (p) {
+          return function () {
+            appState.activePath = p;
+            appState.openComposer = null;
+            appState.activeChangeIndex = -1;
+            renderSidebar();
+            renderActiveFile();
+          };
+        })(file.path));
+
+        treeEl.appendChild(item);
+      }
+    }
+
+    function renderWordParts(parts, isAdd) {
+      var cls = isAdd ? 'wd-add' : 'wd-del';
+      return parts.map(function (pt) {
+        var esc = MarkdownVisualDiff.escapeHtml(pt.text);
+        return pt.changed ? '<mark class="' + cls + '">' + esc + '</mark>' : esc;
+      }).join('');
+    }
+
+    function renderCommentCard(comment) {
+      var catInfo = FeedbackManager.CATEGORIES[comment.category] || FeedbackManager.CATEGORIES.suggestion;
+      var card = document.createElement('div');
+      card.className = 'comment-card';
+
+      var head = document.createElement('div');
+      head.className = 'comment-head';
+
+      var meta = document.createElement('div');
+      meta.className = 'comment-meta';
+      var catSpan = document.createElement('span');
+      catSpan.className = 'cat-badge ' + catInfo.cls;
+      catSpan.textContent = catInfo.label;
+
+      var authStrong = document.createElement('strong');
+      authStrong.textContent = comment.author;
+
+      var dateSpan = document.createElement('span');
+      dateSpan.style.color = 'var(--text-subtle)';
+      dateSpan.textContent = comment.lineNumber ? 'Línea ' + comment.lineNumber : 'Archivo';
+
+      meta.appendChild(catSpan);
+      meta.appendChild(authStrong);
+      meta.appendChild(dateSpan);
+
+      var actions = document.createElement('div');
+      actions.style.display = 'flex';
+      actions.style.gap = '4px';
+
+      var editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn btn-sm';
+      editBtn.textContent = 'Editar';
+      editBtn.addEventListener('click', function () {
+        appState.editingCommentId = comment.id;
+        renderActiveFile();
+      });
+
+      var delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-sm';
+      delBtn.textContent = 'Eliminar';
+      delBtn.addEventListener('click', function () {
+        feedbackMgr.deleteComment(comment.id);
+        renderSidebar();
+        renderActiveFile();
+        renderDrawerComments();
+        syncDirtyUI();
+      });
+
+      actions.appendChild(editBtn);
+      actions.appendChild(delBtn);
+      head.appendChild(meta);
+      head.appendChild(actions);
+      card.appendChild(head);
+
+      if (appState.editingCommentId === comment.id) {
+        var edWrap = document.createElement('div');
+        edWrap.className = 'comment-composer';
+        var ta = document.createElement('textarea');
+        ta.value = comment.text;
+        var bar = document.createElement('div');
+        bar.className = 'comment-composer-bar';
+
+        var sel = createCategorySelect(comment.category);
+        var btns = document.createElement('div');
+        btns.style.display = 'flex';
+        btns.style.gap = '6px';
+
+        var cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-sm';
+        cancelBtn.textContent = 'Cancelar';
+        cancelBtn.addEventListener('click', function () {
+          appState.editingCommentId = null;
+          renderActiveFile();
+        });
+
+        var saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn btn-sm btn-primary';
+        saveBtn.textContent = 'Guardar';
+        saveBtn.addEventListener('click', function () {
+          if (!ta.value.trim()) return;
+          feedbackMgr.updateComment(comment.id, { text: ta.value.trim(), category: sel.value });
+          appState.editingCommentId = null;
+          renderActiveFile();
+          renderDrawerComments();
+          syncDirtyUI();
+        });
+
+        btns.appendChild(cancelBtn);
+        btns.appendChild(saveBtn);
+        bar.appendChild(sel);
+        bar.appendChild(btns);
+        edWrap.appendChild(ta);
+        edWrap.appendChild(bar);
+        card.appendChild(edWrap);
+      } else {
+        var body = document.createElement('div');
+        body.className = 'comment-body';
+        body.textContent = comment.text;
+        card.appendChild(body);
+      }
+
+      return card;
+    }
+
+    function createCategorySelect(initial) {
+      var sel = document.createElement('select');
+      sel.style.padding = '4px 8px';
+      sel.style.borderRadius = '6px';
+      sel.style.border = '1px solid var(--border)';
+      sel.style.background = 'var(--surface)';
+      Object.keys(FeedbackManager.CATEGORIES).forEach(function (key) {
+        var opt = document.createElement('option');
+        opt.value = key;
+        opt.textContent = FeedbackManager.CATEGORIES[key].label;
+        if (key === initial) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      return sel;
+    }
+
+    function renderCommentComposer(target) {
+      var box = document.createElement('div');
+      box.className = 'comment-composer';
+
+      var ta = document.createElement('textarea');
+      ta.placeholder = 'Escribe tu comentario o sugerencia para el equipo...';
+
+      var bar = document.createElement('div');
+      bar.className = 'comment-composer-bar';
+
+      var sel = createCategorySelect('suggestion');
+      var btns = document.createElement('div');
+      btns.style.display = 'flex';
+      btns.style.gap = '6px';
+
+      var cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-sm';
+      cancelBtn.textContent = 'Cancelar';
+      cancelBtn.addEventListener('click', function () {
+        appState.openComposer = null;
+        renderActiveFile();
+      });
+
+      var saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn btn-sm btn-primary';
+      saveBtn.textContent = 'Añadir comentario';
+      saveBtn.addEventListener('click', function () {
+        var text = ta.value.trim();
+        if (!text) return;
+        ensureAuthorName(function (authorName) {
+          feedbackMgr.addComment({
+            file: appState.activePath,
+            scope: target.scope,
+            side: target.side,
+            lineNumber: target.lineNumber,
+            blockIndex: target.blockIndex,
+            excerpt: target.excerpt,
+            category: sel.value,
+            author: authorName,
+            text: text
+          });
+          appState.expandedThreads.add(threadKeyForTarget(appState.activePath, target));
+          appState.openComposer = null;
+          renderSidebar();
+          renderActiveFilePreservingScroll();
+          renderDrawerComments();
+          syncDirtyUI();
+        });
+      });
+
+      btns.appendChild(cancelBtn);
+      btns.appendChild(saveBtn);
+      bar.appendChild(sel);
+      bar.appendChild(btns);
+      box.appendChild(ta);
+      box.appendChild(bar);
+
+      setTimeout(function () { ta.focus(); }, 20);
+      return box;
+    }
+
+    function threadKeyForTarget(filePath, target) {
+      if (!target || target.scope === 'file') return 'file:' + filePath;
+      if (target.scope === 'block') return 'blk:' + filePath + ':' + target.blockIndex;
+      return 'line:' + filePath + ':' + (target.side || 'after') + ':' + target.lineNumber;
+    }
+
+    function toggleThread(threadKey) {
+      if (appState.expandedThreads.has(threadKey)) {
+        appState.expandedThreads.delete(threadKey);
+      } else {
+        appState.expandedThreads.add(threadKey);
+      }
+      renderActiveFilePreservingScroll();
+    }
+
+    function renderActiveFilePreservingScroll() {
+      var scroll = $('diff-scroll');
+      var top = scroll ? scroll.scrollTop : 0;
+      renderActiveFile();
+      if (scroll) scroll.scrollTop = top;
+    }
+
+    function makeBubbleButton(comments, threadKey, onToggle) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      var hasBlocker = comments.some(function (c) { return c.category === 'blocker'; });
+      var isOpen = appState.expandedThreads.has(threadKey);
+      btn.className = 'comment-bubble-btn' + (hasBlocker ? ' has-blocker' : '') + (isOpen ? ' is-open' : '');
+      btn.textContent = comments.length > 1 ? ('💬 ' + comments.length) : (hasBlocker ? '💬!' : '💬');
+      var first = comments[0];
+      btn.title = comments.length + ' comentario(s) — ' + first.author + ': ' + first.text.slice(0, 80) + ' (clic para abrir/ocultar)';
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        onToggle(threadKey);
+      });
+      return btn;
+    }
+
+    function renderThreadBox(comments, composerTarget, threadKey, replyTarget) {
+      var wrap = document.createElement('div');
+      wrap.className = 'comment-thread';
+      if (threadKey) wrap.setAttribute('data-thread-key', threadKey);
+
+      if (comments.length > 0 && threadKey) {
+        var hdr = document.createElement('div');
+        hdr.className = 'thread-header';
+        var label = document.createElement('span');
+        label.textContent = '💬 ' + comments.length + (comments.length === 1 ? ' comentario' : ' comentarios');
+        var hdrBtns = document.createElement('div');
+        hdrBtns.style.display = 'flex';
+        hdrBtns.style.gap = '6px';
+
+        if (replyTarget && !composerTarget) {
+          var repBtn = document.createElement('button');
+          repBtn.type = 'button';
+          repBtn.className = 'btn btn-sm';
+          repBtn.textContent = '+ Responder';
+          repBtn.addEventListener('click', function () {
+            openComposerFor(replyTarget);
+          });
+          hdrBtns.appendChild(repBtn);
+        }
+
+        var hideBtn = document.createElement('button');
+        hideBtn.type = 'button';
+        hideBtn.className = 'btn btn-sm';
+        hideBtn.textContent = '✕ Ocultar';
+        hideBtn.addEventListener('click', function () {
+          appState.expandedThreads.delete(threadKey);
+          renderActiveFilePreservingScroll();
+        });
+        hdrBtns.appendChild(hideBtn);
+
+        hdr.appendChild(label);
+        hdr.appendChild(hdrBtns);
+        wrap.appendChild(hdr);
+      }
+
+      for (var i = 0; i < comments.length; i++) {
+        wrap.appendChild(renderCommentCard(comments[i]));
+      }
+      if (composerTarget) {
+        wrap.appendChild(renderCommentComposer(composerTarget));
+      }
+      return wrap;
+    }
+
+    function isSameTarget(a, b) {
+      if (!a || !b) return false;
+      return a.scope === b.scope &&
+        a.side === b.side &&
+        a.lineNumber === b.lineNumber &&
+        a.blockIndex === b.blockIndex;
+    }
+
+    function openComposerFor(target) {
+      ensureAuthorName(function () {
+        appState.openComposer = target;
+        appState.expandedThreads.add(threadKeyForTarget(appState.activePath, target));
+        renderActiveFilePreservingScroll();
+      });
+    }
+
+    function renderActiveFile() {
+      var header = $('active-file-header');
+      var scroll = $('diff-scroll');
+      if (!appState.comparison || !appState.activePath) {
+        header.classList.add('hidden');
+        scroll.innerHTML = '<div class="empty-state">No hay archivos seleccionados.</div>';
+        return;
+      }
+
+      var file = appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+      if (!file) {
+        header.classList.add('hidden');
+        scroll.innerHTML = '<div class="empty-state">Archivo no encontrado.</div>';
+        return;
+      }
+
+      header.classList.remove('hidden');
+      $('active-file-path').textContent = file.path;
+      $('active-add-count').textContent = '+' + file.additions;
+      $('active-del-count').textContent = '-' + file.deletions;
+      $('chk-file-reviewed').checked = feedbackMgr.isReviewed(file.path);
+
+      var statusLabels = {
+        modified: ['Modificado', 'pill-mod'],
+        added: ['Añadido', 'pill-add'],
+        deleted: ['Eliminado', 'pill-del'],
+        unchanged: ['Sin cambios', 'pill-eq']
+      };
+      var sInfo = statusLabels[file.status];
+      $('active-status-pill').textContent = sInfo[0];
+      $('active-status-pill').className = 'pill ' + sInfo[1];
+
+      // 5-block diffstat meter
+      var blocksEl = $('active-diffstat-blocks');
+      blocksEl.innerHTML = '';
+      var tot = file.additions + file.deletions;
+      var addBlocks = tot ? Math.round((file.additions / tot) * 5) : 0;
+      var delBlocks = tot ? Math.min(5 - addBlocks, Math.round((file.deletions / tot) * 5)) : 0;
+      for (var b = 0; b < 5; b++) {
+        var sp = document.createElement('span');
+        if (b < addBlocks) sp.className = 'add';
+        else if (b < addBlocks + delBlocks) sp.className = 'del';
+        blocksEl.appendChild(sp);
+      }
+
+      scroll.innerHTML = '';
+      var fileComments = feedbackMgr.getComments({ file: file.path });
+
+      // File-level comments at top (collapsed bar by default, expandable on click)
+      var topComments = fileComments.filter(function (c) { return c.scope === 'file'; });
+      var fileTarget = { scope: 'file', side: null, lineNumber: null, blockIndex: null, excerpt: '' };
+      var fileThreadKey = threadKeyForTarget(file.path, fileTarget);
+      var topComposer = isSameTarget(appState.openComposer, fileTarget);
+      if (topComments.length > 0 || topComposer) {
+        var fcWrap = document.createElement('div');
+        fcWrap.className = 'file-comments-section';
+        if (appState.expandedThreads.has(fileThreadKey) || topComposer) {
+          fcWrap.appendChild(renderThreadBox(topComments, topComposer ? appState.openComposer : null, fileThreadKey, fileTarget));
+        } else {
+          var bar = document.createElement('div');
+          bar.className = 'file-comments-bar';
+          bar.setAttribute('data-thread-key', fileThreadKey);
+          var leftLbl = document.createElement('span');
+          leftLbl.textContent = '💬 ' + topComments.length + (topComments.length === 1 ? ' comentario general del archivo' : ' comentarios generales del archivo');
+          var rightHint = document.createElement('span');
+          rightHint.style.color = 'var(--accent)';
+          rightHint.style.fontWeight = '600';
+          rightHint.textContent = 'Ver ▾';
+          bar.appendChild(leftLbl);
+          bar.appendChild(rightHint);
+          bar.addEventListener('click', function () { toggleThread(fileThreadKey); });
+          fcWrap.appendChild(bar);
+        }
+        scroll.appendChild(fcWrap);
+      }
+
+      var effectiveMode = file.isMarkdown ? appState.viewMode : (appState.viewMode === 'visual' ? 'split' : appState.viewMode);
+
+      if (effectiveMode === 'visual') {
+        renderVisualMarkdownView(scroll, file, fileComments);
+      } else if (effectiveMode === 'split') {
+        renderSplitDiffView(scroll, file, fileComments);
+      } else {
+        renderUnifiedDiffView(scroll, file, fileComments);
+      }
+    }
+
+    function mapCommentsToBlocks(blocks, fileComments) {
+      var byBlk = Object.create(null);
+      for (var bi = 0; bi < blocks.length; bi++) byBlk[blocks[bi].blockIndex] = [];
+
+      var nonFile = fileComments.filter(function (c) { return c.scope !== 'file'; });
+      for (var i = 0; i < nonFile.length; i++) {
+        var c = nonFile[i];
+        var matchedIdx = -1;
+        if (c.scope === 'block' && c.blockIndex != null && byBlk[c.blockIndex]) {
+          matchedIdx = c.blockIndex;
+        } else if (c.lineNumber) {
+          for (var j = 0; j < blocks.length; j++) {
+            var b = blocks[j];
+            if (b.status === 'deleted' && c.side === 'after') continue;
+            if (b.status === 'added' && c.side === 'before') continue;
+            if (c.lineNumber >= b.startLine && c.lineNumber <= b.endLine) {
+              matchedIdx = b.blockIndex;
+              break;
+            }
+          }
+          // Fallback for comments on blank lines between blocks
+          if (matchedIdx === -1 && blocks.length > 0) {
+            var best = blocks[0].blockIndex;
+            for (var k = 0; k < blocks.length; k++) {
+              var bk = blocks[k];
+              if (bk.status === 'deleted' && c.side === 'after') continue;
+              if (bk.status === 'added' && c.side === 'before') continue;
+              if (bk.startLine <= c.lineNumber) best = bk.blockIndex;
+            }
+            matchedIdx = best;
+          }
+        }
+        if (matchedIdx !== -1 && byBlk[matchedIdx]) {
+          byBlk[matchedIdx].push(c);
+        }
+      }
+      return byBlk;
+    }
+
+    function renderVisualMarkdownView(container, file, fileComments) {
+      var blocks = MarkdownVisualDiff.diffMarkdownBlocks(file.oldText, file.newText);
+      var box = document.createElement('div');
+      box.className = 'md-visual-container md-rendered';
+
+      if (blocks.length === 0) {
+        box.innerHTML = '<div class="empty-state">Documento vacío.</div>';
+        container.appendChild(box);
+        return;
+      }
+
+      var commentsByBlock = mapCommentsToBlocks(blocks, fileComments);
+      var statusTag = { equal: '', modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado' };
+      var items = appState.fullContext
+        ? blocks.map(function (b) { return { type: 'block', block: b }; })
+        : MarkdownVisualDiff.buildVisualHunks(blocks, 1);
+
+      function appendVisualBlock(blk) {
+        var wrap = document.createElement('div');
+        var cls = 'md-block-wrap';
+        if (blk.status !== 'equal') cls += ' blk-' + blk.status + ' change-anchor';
+        wrap.className = cls;
+
+        var blkComments = commentsByBlock[blk.blockIndex] || [];
+
+        var blkTarget = {
+          scope: 'block',
+          side: blk.side,
+          lineNumber: blk.startLine,
+          blockIndex: blk.blockIndex,
+          excerpt: blk.excerpt
+        };
+        var threadKey = threadKeyForTarget(file.path, blkTarget);
+        wrap.setAttribute('data-thread-key', threadKey);
+
+        var toolbar = document.createElement('div');
+        toolbar.className = 'md-block-toolbar';
+        var tagSpan = document.createElement('span');
+        tagSpan.className = 'blk-tag';
+        tagSpan.textContent = statusTag[blk.status] ? (statusTag[blk.status] + ' · L' + blk.startLine) : ('L' + blk.startLine);
+
+        var rightBtns = document.createElement('div');
+        rightBtns.className = 'blk-actions-right';
+
+        if (blkComments.length > 0) {
+          rightBtns.appendChild(makeBubbleButton(blkComments, threadKey, toggleThread));
+        }
+
+        var cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.className = 'blk-comment-btn';
+        cBtn.textContent = '💬 Comentar bloque';
+        cBtn.addEventListener('click', function () {
+          openComposerFor(blkTarget);
+        });
+        rightBtns.appendChild(cBtn);
+
+        toolbar.appendChild(tagSpan);
+        toolbar.appendChild(rightBtns);
+        wrap.appendChild(toolbar);
+
+        var content = document.createElement('div');
+        content.innerHTML = blk.html;
+        wrap.appendChild(content);
+
+        var isComp = isSameTarget(appState.openComposer, blkTarget);
+        var isExpanded = appState.expandedThreads.has(threadKey);
+
+        if ((blkComments.length > 0 && isExpanded) || isComp) {
+          wrap.appendChild(renderThreadBox(blkComments, isComp ? appState.openComposer : null, threadKey, blkTarget));
+        }
+
+        box.appendChild(wrap);
+      }
+
+      items.forEach(function (it) {
+        if (it.type === 'block') {
+          appendVisualBlock(it.block);
+        } else if (appState.expandedHunks.has(file.path + ':' + it.id)) {
+          it.blocks.forEach(appendVisualBlock);
+        } else {
+          var hiddenCount = it.blocks.reduce(function (acc, b) {
+            return acc + (commentsByBlock[b.blockIndex] ? commentsByBlock[b.blockIndex].length : 0);
+          }, 0);
+          var sep = document.createElement('div');
+          sep.className = 'visual-hunk-sep';
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'hunk-expand-btn';
+          btn.textContent = '↕ Mostrar ' + it.count + ' bloques sin cambios' + (hiddenCount > 0 ? ' (💬 ' + hiddenCount + ')' : '');
+          btn.addEventListener('click', function () {
+            appState.expandedHunks.add(file.path + ':' + it.id);
+            renderActiveFilePreservingScroll();
+          });
+          sep.appendChild(btn);
+          box.appendChild(sep);
+        }
+      });
+
+      container.appendChild(box);
+    }
+
+    function commentsForLine(fileComments, side, lineNumber) {
+      if (!lineNumber) return [];
+      return fileComments.filter(function (c) {
+        if (c.scope === 'file') return false;
+        if (c.lineNumber !== lineNumber) return false;
+        if (c.side && side && c.side !== side) return false;
+        return true;
+      });
+    }
+
+    function commentsForUnifiedOp(fileComments, op) {
+      if (op.type === 'delete') return commentsForLine(fileComments, 'before', op.oldLine);
+      if (op.type === 'insert') return commentsForLine(fileComments, 'after', op.newLine);
+      var seen = Object.create(null);
+      var res = [];
+      commentsForLine(fileComments, 'before', op.oldLine).concat(commentsForLine(fileComments, 'after', op.newLine))
+        .forEach(function (c) {
+          if (!seen[c.id]) {
+            seen[c.id] = true;
+            res.push(c);
+          }
+        });
+      return res;
+    }
+
+    function renderUnifiedDiffView(container, file, fileComments) {
+      var box = document.createElement('div');
+      box.className = 'diff-box';
+      var table = document.createElement('table');
+      table.className = 'diff-table';
+      table.innerHTML = '<colgroup><col class="col-num"><col class="col-num"><col class="col-act"><col class="col-sign"><col></colgroup>';
+      var tbody = document.createElement('tbody');
+
+      var items = appState.fullContext
+        ? file.ops.map(function (op) { return { type: 'op', op: op }; })
+        : file.hunks;
+
+      function appendOpRow(op) {
+        var tr = document.createElement('tr');
+        tr.className = 'diff-row ' + (op.type === 'insert' ? 'row-add change-anchor' : op.type === 'delete' ? 'row-del change-anchor' : '');
+
+        var lineComments = commentsForUnifiedOp(fileComments, op);
+        var targetSide = op.type === 'delete'
+          ? 'before'
+          : (op.type === 'equal' && lineComments.length > 0 && lineComments[0].side === 'before' ? 'before' : 'after');
+        var targetLine = targetSide === 'before' ? op.oldLine : op.newLine;
+        var lineTarget = {
+          scope: 'line',
+          side: targetSide,
+          lineNumber: targetLine,
+          blockIndex: null,
+          excerpt: op.text
+        };
+        var threadKey = threadKeyForTarget(file.path, lineTarget);
+
+        var tdOld = document.createElement('td');
+        tdOld.className = 'ln';
+        tdOld.textContent = op.oldLine != null ? op.oldLine : '';
+
+        var tdNew = document.createElement('td');
+        tdNew.className = 'ln';
+        tdNew.textContent = op.newLine != null ? op.newLine : '';
+
+        var tdAct = document.createElement('td');
+        tdAct.className = 'act-cell';
+        if (lineComments.length > 0) {
+          tr.setAttribute('data-thread-key', threadKey);
+          tdAct.appendChild(makeBubbleButton(lineComments, threadKey, toggleThread));
+        } else {
+          var addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'line-add-btn';
+          addBtn.textContent = '+';
+          addBtn.title = 'Comentar esta línea';
+          addBtn.addEventListener('click', function () { openComposerFor(lineTarget); });
+          tdAct.appendChild(addBtn);
+        }
+
+        var tdSign = document.createElement('td');
+        tdSign.className = 'sign';
+        tdSign.textContent = op.type === 'insert' ? '+' : op.type === 'delete' ? '-' : ' ';
+
+        var tdCode = document.createElement('td');
+        if (op.wordParts) {
+          tdCode.innerHTML = renderWordParts(op.wordParts, op.type === 'insert');
+        } else {
+          tdCode.textContent = op.text;
+        }
+
+        tr.appendChild(tdOld);
+        tr.appendChild(tdNew);
+        tr.appendChild(tdAct);
+        tr.appendChild(tdSign);
+        tr.appendChild(tdCode);
+        tbody.appendChild(tr);
+
+        var isComp = isSameTarget(appState.openComposer, lineTarget) ||
+          (op.type === 'equal' && isSameTarget(appState.openComposer, { scope: 'line', side: 'before', lineNumber: op.oldLine, blockIndex: null }));
+        var isExpanded = appState.expandedThreads.has(threadKey) ||
+          (op.type === 'equal' && appState.expandedThreads.has('line:' + file.path + ':before:' + op.oldLine)) ||
+          (op.type === 'equal' && appState.expandedThreads.has('line:' + file.path + ':after:' + op.newLine));
+        if ((lineComments.length > 0 && isExpanded) || isComp) {
+          var ctr = document.createElement('tr');
+          var ctd = document.createElement('td');
+          ctd.colSpan = 5;
+          ctd.style.padding = '4px 8px';
+          ctd.appendChild(renderThreadBox(lineComments, isComp ? appState.openComposer : null, threadKey, lineTarget));
+          ctr.appendChild(ctd);
+          tbody.appendChild(ctr);
+        }
+      }
+
+      items.forEach(function (it) {
+        if (it.type === 'op') {
+          appendOpRow(it.op);
+        } else if (appState.expandedHunks.has(file.path + ':' + it.id)) {
+          it.ops.forEach(appendOpRow);
+        } else {
+          var hiddenCount = it.ops.reduce(function (acc, o) {
+            return acc + commentsForUnifiedOp(fileComments, o).length;
+          }, 0);
+          var sep = document.createElement('tr');
+          sep.className = 'hunk-sep';
+          var td = document.createElement('td');
+          td.colSpan = 5;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'hunk-expand-btn';
+          btn.textContent = '↕ Mostrar ' + it.count + ' líneas sin cambios' + (hiddenCount > 0 ? ' (💬 ' + hiddenCount + ')' : '');
+          btn.addEventListener('click', function () {
+            appState.expandedHunks.add(file.path + ':' + it.id);
+            renderActiveFilePreservingScroll();
+          });
+          td.appendChild(btn);
+          sep.appendChild(td);
+          tbody.appendChild(sep);
+        }
+      });
+
+      table.appendChild(tbody);
+      box.appendChild(table);
+      container.appendChild(box);
+    }
+
+    function renderSplitDiffView(container, file, fileComments) {
+      var box = document.createElement('div');
+      box.className = 'diff-box';
+      var table = document.createElement('table');
+      table.className = 'diff-table';
+      table.innerHTML = '<colgroup><col class="col-num"><col class="col-act"><col><col class="col-num"><col class="col-act"><col></colgroup>';
+      var tbody = document.createElement('tbody');
+
+      // Header row for Before / After
+      var headTr = document.createElement('tr');
+      headTr.innerHTML = '<th colspan="3" style="text-align:left;padding:6px 10px;background:var(--surface-2);border-bottom:1px solid var(--border);font-family:var(--font-sans);">Antes (' +
+        MarkdownVisualDiff.escapeHtml(appState.beforeLabel) + ')</th>' +
+        '<th colspan="3" style="text-align:left;padding:6px 10px;background:var(--surface-2);border-bottom:1px solid var(--border);border-left:1px solid var(--border);font-family:var(--font-sans);">Después (' +
+        MarkdownVisualDiff.escapeHtml(appState.afterLabel) + ')</th>';
+      tbody.appendChild(headTr);
+
+      var items = appState.fullContext
+        ? file.splitRows.map(function (r) { return { type: 'row', row: r }; })
+        : file.splitHunks;
+
+      function appendSplitRow(pair) {
+        var tr = document.createElement('tr');
+        var isChanged = (pair.left && pair.left.type !== 'equal') || (pair.right && pair.right.type !== 'equal');
+        tr.className = 'diff-row' + (isChanged ? ' change-anchor' : '');
+
+        var leftC = pair.left ? commentsForLine(fileComments, 'before', pair.left.oldLine) : [];
+        var rightC = pair.right ? commentsForLine(fileComments, 'after', pair.right.newLine) : [];
+
+        function appendSide(op, sideName, extraBorder, sideComments) {
+          var tdLn = document.createElement('td');
+          tdLn.className = 'ln';
+          if (extraBorder) tdLn.style.borderLeft = '1px solid var(--border)';
+
+          var tdAct = document.createElement('td');
+          tdAct.className = 'act-cell';
+
+          var tdCode = document.createElement('td');
+
+          if (!op) {
+            tdLn.classList.add('cell-empty');
+            tdAct.classList.add('cell-empty');
+            tdCode.classList.add('cell-empty');
+          } else {
+            var ln = sideName === 'before' ? op.oldLine : op.newLine;
+            tdLn.textContent = ln != null ? ln : '';
+            if (op.type === 'delete') {
+              tdLn.classList.add('cell-del-ln');
+              tdAct.classList.add('cell-del');
+              tdCode.classList.add('cell-del');
+            } else if (op.type === 'insert') {
+              tdLn.classList.add('cell-add-ln');
+              tdAct.classList.add('cell-add');
+              tdCode.classList.add('cell-add');
+            }
+            if (op.wordParts) {
+              tdCode.innerHTML = renderWordParts(op.wordParts, op.type === 'insert');
+            } else {
+              tdCode.textContent = op.text;
+            }
+            var target = {
+              scope: 'line',
+              side: sideName,
+              lineNumber: ln,
+              blockIndex: null,
+              excerpt: op.text
+            };
+            var tKey = threadKeyForTarget(file.path, target);
+            if (sideComments.length > 0) {
+              if (!tr.getAttribute('data-thread-key')) tr.setAttribute('data-thread-key', tKey);
+              tdAct.appendChild(makeBubbleButton(sideComments, tKey, toggleThread));
+            } else {
+              var btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'line-add-btn';
+              btn.textContent = '+';
+              btn.title = 'Comentar esta línea';
+              btn.addEventListener('click', function () { openComposerFor(target); });
+              tdAct.appendChild(btn);
+            }
+          }
+
+          tr.appendChild(tdLn);
+          tr.appendChild(tdAct);
+          tr.appendChild(tdCode);
+        }
+
+        appendSide(pair.left, 'before', false, leftC);
+        appendSide(pair.right, 'after', true, rightC);
+        tbody.appendChild(tr);
+
+        var mergedC = leftC.concat(rightC);
+        var leftTarget = pair.left ? { scope: 'line', side: 'before', lineNumber: pair.left.oldLine, blockIndex: null, excerpt: pair.left.text } : null;
+        var rightTarget = pair.right ? { scope: 'line', side: 'after', lineNumber: pair.right.newLine, blockIndex: null, excerpt: pair.right.text } : null;
+        var leftKey = leftTarget ? threadKeyForTarget(file.path, leftTarget) : null;
+        var rightKey = rightTarget ? threadKeyForTarget(file.path, rightTarget) : null;
+
+        var compLeft = leftTarget && isSameTarget(appState.openComposer, leftTarget);
+        var compRight = rightTarget && isSameTarget(appState.openComposer, rightTarget);
+        var activeKey = (rightC.length > 0 || compRight) ? rightKey : leftKey;
+        var replyTgt = (rightC.length > 0 || compRight) ? rightTarget : leftTarget;
+        var isExpanded = (leftKey && leftC.length > 0 && appState.expandedThreads.has(leftKey)) ||
+                         (rightKey && rightC.length > 0 && appState.expandedThreads.has(rightKey));
+
+        if ((mergedC.length > 0 && isExpanded) || compLeft || compRight) {
+          var ctr = document.createElement('tr');
+          var ctd = document.createElement('td');
+          ctd.colSpan = 6;
+          ctd.style.padding = '4px 8px';
+          ctd.appendChild(renderThreadBox(mergedC, (compLeft || compRight) ? appState.openComposer : null, activeKey, replyTgt));
+          ctr.appendChild(ctd);
+          tbody.appendChild(ctr);
+        }
+      }
+
+      items.forEach(function (it) {
+        if (it.type === 'row') {
+          appendSplitRow(it.row);
+        } else if (appState.expandedHunks.has(file.path + ':' + it.id)) {
+          it.rows.forEach(appendSplitRow);
+        } else {
+          var hiddenCount = it.rows.reduce(function (acc, r) {
+            var lc = r.left ? commentsForLine(fileComments, 'before', r.left.oldLine).length : 0;
+            var rc = r.right ? commentsForLine(fileComments, 'after', r.right.newLine).length : 0;
+            return acc + lc + rc;
+          }, 0);
+          var sep = document.createElement('tr');
+          sep.className = 'hunk-sep';
+          var td = document.createElement('td');
+          td.colSpan = 6;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'hunk-expand-btn';
+          btn.textContent = '↕ Mostrar ' + it.count + ' líneas sin cambios' + (hiddenCount > 0 ? ' (💬 ' + hiddenCount + ')' : '');
+          btn.addEventListener('click', function () {
+            appState.expandedHunks.add(file.path + ':' + it.id);
+            renderActiveFilePreservingScroll();
+          });
+          td.appendChild(btn);
+          sep.appendChild(td);
+          tbody.appendChild(sep);
+        }
+      });
+
+      table.appendChild(tbody);
+      box.appendChild(table);
+      container.appendChild(box);
+    }
+
+    function renderDrawerComments() {
+      var authorSel = $('filter-comment-author');
+      var prevAuth = authorSel.value || 'all';
+      authorSel.innerHTML = '<option value="all">Todos los autores</option>';
+      feedbackMgr.getAuthors().forEach(function (a) {
+        var opt = document.createElement('option');
+        opt.value = a;
+        opt.textContent = a;
+        if (a === prevAuth) opt.selected = true;
+        authorSel.appendChild(opt);
+      });
+
+      var catFilter = $('filter-comment-category').value || 'all';
+      var list = feedbackMgr.getComments({
+        author: authorSel.value,
+        category: catFilter
+      });
+
+      var container = $('drawer-comments-list');
+      container.innerHTML = '';
+      if (list.length === 0) {
+        container.innerHTML = '<div class="empty-state" style="padding:28px 10px;">Sin comentarios para este filtro.</div>';
+        return;
+      }
+
+      list.forEach(function (c) {
+        var catInfo = FeedbackManager.CATEGORIES[c.category] || FeedbackManager.CATEGORIES.suggestion;
+        var item = document.createElement('div');
+        item.className = 'drawer-item';
+        item.innerHTML =
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+            '<span class="cat-badge ' + catInfo.cls + '">' + catInfo.label + '</span>' +
+            '<span style="font-size:11px;color:var(--text-subtle);">' + MarkdownVisualDiff.escapeHtml(c.author) + '</span>' +
+          '</div>' +
+          '<div style="font-family:var(--font-mono);font-size:12px;font-weight:600;margin-top:4px;">' +
+            MarkdownVisualDiff.escapeHtml(c.file) + (c.lineNumber ? ' : L' + c.lineNumber : '') +
+          '</div>' +
+          (c.excerpt ? '<div class="drawer-excerpt">' + MarkdownVisualDiff.escapeHtml(c.excerpt) + '</div>' : '') +
+          '<div style="font-size:13px;margin-top:4px;">' + MarkdownVisualDiff.escapeHtml(c.text) + '</div>';
+
+        item.addEventListener('click', function () {
+          appState.activePath = c.file;
+          var tKey = threadKeyForTarget(c.file, c);
+          appState.expandedThreads.add(tKey);
+          if (c.lineNumber) {
+            appState.expandedThreads.add('line:' + c.file + ':' + (c.side || 'after') + ':' + c.lineNumber);
+          }
+          var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === c.file; });
+          if (activeF) {
+            // Ensure any collapsed hunk containing this comment is expanded
+            if (!appState.fullContext) {
+              activeF.hunks.forEach(function (h) {
+                if (h.type === 'collapsed' && h.ops.some(function (o) { return commentsForUnifiedOp([c], o).length > 0; })) {
+                  appState.expandedHunks.add(c.file + ':' + h.id);
+                }
+              });
+              activeF.splitHunks.forEach(function (h) {
+                if (h.type === 'collapsed' && h.rows.some(function (r) {
+                  return (r.left && commentsForLine([c], 'before', r.left.oldLine).length > 0) ||
+                         (r.right && commentsForLine([c], 'after', r.right.newLine).length > 0);
+                })) {
+                  appState.expandedHunks.add(c.file + ':' + h.id);
+                }
+              });
+            }
+            if (activeF.isMarkdown) {
+              var blks = MarkdownVisualDiff.diffMarkdownBlocks(activeF.oldText, activeF.newText);
+              var mapped = mapCommentsToBlocks(blks, [c]);
+              Object.keys(mapped).forEach(function (bIdx) {
+                if (mapped[bIdx].length > 0) appState.expandedThreads.add('blk:' + c.file + ':' + bIdx);
+              });
+              if (!appState.fullContext) {
+                MarkdownVisualDiff.buildVisualHunks(blks, 1).forEach(function (vh) {
+                  if (vh.type === 'collapsed' && vh.blocks.some(function (b) { return mapped[b.blockIndex] && mapped[b.blockIndex].length > 0; })) {
+                    appState.expandedHunks.add(c.file + ':' + vh.id);
+                  }
+                });
+              }
+            }
+          }
+          renderSidebar();
+          renderActiveFile();
+          setTimeout(function () {
+            var el = document.querySelector('#diff-scroll [data-thread-key="' + CSS.escape(tKey) + '"]') ||
+                     document.querySelector('#diff-scroll .comment-thread');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 30);
+        });
+        container.appendChild(item);
+      });
+    }
+
+    async function refreshFeedbackFromDisk(opts) {
+      var o = opts || {};
+      if (appState.rootDirHandle) {
+        try {
+          var jsonEntries = await FolderLoader.readFeedbackFromDirectoryHandle(appState.rootDirHandle);
+          var payloads = jsonEntries.map(function (it) {
+            return { filename: it.filename, data: it.rawText };
+          });
+          var res = feedbackMgr.importFeedbackPayloads(payloads);
+          renderSidebar();
+          renderActiveFilePreservingScroll();
+          renderDrawerComments();
+          syncDirtyUI();
+          if (res.addedComments > 0 || res.updatedComments > 0) {
+            showToast('🔄 Feedback actualizado: +' + res.addedComments + ' nuevos, ' + res.updatedComments + ' actualizados.');
+          } else if (!o.silentIfNoChanges) {
+            showToast('✓ Sin novedades en feedback/ (' + res.importedFiles + ' ficheros revisados).');
+          }
+        } catch (e) {
+          showToast('No se pudo refrescar feedback/: ' + e.message);
+        }
+        return;
+      }
+
+      if (appState.isSnapshotMode) {
+        showToast('Este es un informe HTML estático; usa "📥 Importar JSON (N)" si quieres cargar comentarios adicionales.');
+        return;
+      }
+
+      $('input-feedback-files').value = '';
+      $('input-feedback-files').click();
+    }
+
+    async function saveFeedbackAction() {
+      ensureAuthorName(async function (authorName) {
+        var onlyMine = !$('chk-export-all-authors').checked && feedbackMgr.getAuthors().some(function (a) {
+          return FolderLoader.stripAccents(a) !== FolderLoader.stripAccents(authorName);
+        });
+        var payload = feedbackMgr.exportFeedbackJson({
+          onlyCurrentAuthor: onlyMine,
+          reportMeta: appState.reportMeta || {},
+          totalFiles: appState.comparison ? appState.comparison.stats.totalFiles : 0
+        });
+        var filename = FeedbackManager.buildFeedbackFilename(authorName);
+        var jsonText = JSON.stringify(payload, null, 2);
+
+        // Try direct write into feedback/ inside rootDirHandle if available
+        if (appState.rootDirHandle && typeof appState.rootDirHandle.getDirectoryHandle === 'function') {
+          try {
+            var fbDir = await appState.rootDirHandle.getDirectoryHandle('feedback', { create: true });
+            var fileHandle = await fbDir.getFileHandle(filename, { create: true });
+            var writable = await fileHandle.createWritable();
+            await writable.write(jsonText);
+            await writable.close();
+            feedbackMgr.markSaved();
+            syncDirtyUI();
+            showToast('💾 Guardado en feedback/' + filename);
+            await refreshFeedbackFromDisk({ silentIfNoChanges: true });
+            return;
+          } catch (err) {
+            // Fall back to standard download if folder is read-only
+          }
+        }
+
+        downloadTextFile(filename, jsonText, 'application/json;charset=utf-8');
+        feedbackMgr.markSaved();
+        syncDirtyUI();
+        showToast('Feedback descargado como ' + filename);
+      });
+    }
+
+    function navigateChange(delta) {
+      var anchors = Array.from(document.querySelectorAll('#diff-scroll .change-anchor'));
+      if (anchors.length === 0) return;
+      appState.activeChangeIndex = (appState.activeChangeIndex + delta + anchors.length) % anchors.length;
+      anchors[appState.activeChangeIndex].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    // Wire UI Events
+    $('landing-theme-btn').addEventListener('click', toggleTheme);
+    $('btn-theme').addEventListener('click', toggleTheme);
+
+    $('landing-author-input').addEventListener('change', function (e) {
+      feedbackMgr.setAuthor(e.target.value);
+      syncAuthorUI();
+    });
+
+    $('btn-pick-bundle').addEventListener('click', function (e) {
+      e.stopPropagation();
+      pickReviewFolder();
+    });
+    $('hero-dropzone').addEventListener('click', pickReviewFolder);
+    $('hero-dropzone').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickReviewFolder(); }
+    });
+    $('hero-dropzone').addEventListener('dragover', function (e) {
+      e.preventDefault();
+      $('hero-dropzone').classList.add('drag-over');
+    });
+    $('hero-dropzone').addEventListener('dragleave', function () {
+      $('hero-dropzone').classList.remove('drag-over');
+    });
+    $('hero-dropzone').addEventListener('drop', function (e) {
+      e.preventDefault();
+      $('hero-dropzone').classList.remove('drag-over');
+      handleDropItems(e.dataTransfer);
+    });
+
+    $('input-bundle-dir').addEventListener('change', async function (e) {
+      if (!e.target.files || e.target.files.length === 0) return;
+      var entries = await FolderLoader.readFromFileList(e.target.files, false);
+      loadBundleEntries(entries, null);
+    });
+
+    // Manual 2-folder fallback
+    $('drop-before-only').addEventListener('click', function () { $('input-before-dir').click(); });
+    $('drop-after-only').addEventListener('click', function () { $('input-after-dir').click(); });
+    $('input-before-dir').addEventListener('change', async function (e) {
+      var entries = await FolderLoader.readFromFileList(e.target.files, true);
+      appState.manualBeforeMap = Object.create(null);
+      entries.forEach(function (it) { if (FolderLoader.isSupportedTextFile(it.relativePath)) appState.manualBeforeMap[it.relativePath] = it.text; });
+      $('drop-before-only').classList.add('loaded');
+      $('before-only-status').textContent = Object.keys(appState.manualBeforeMap).length + ' archivos cargados';
+      $('btn-start-manual-diff').disabled = !(appState.manualBeforeMap && appState.manualAfterMap);
+    });
+    $('input-after-dir').addEventListener('change', async function (e) {
+      var entries = await FolderLoader.readFromFileList(e.target.files, true);
+      appState.manualAfterMap = Object.create(null);
+      entries.forEach(function (it) { if (FolderLoader.isSupportedTextFile(it.relativePath)) appState.manualAfterMap[it.relativePath] = it.text; });
+      $('drop-after-only').classList.add('loaded');
+      $('after-only-status').textContent = Object.keys(appState.manualAfterMap).length + ' archivos cargados';
+      $('btn-start-manual-diff').disabled = !(appState.manualBeforeMap && appState.manualAfterMap);
+    });
+    $('btn-start-manual-diff').addEventListener('click', function () {
+      appState.beforeMap = appState.manualBeforeMap;
+      appState.afterMap = appState.manualAfterMap;
+      appState.beforeLabel = 'antes';
+      appState.afterLabel = 'despues';
+      appState.rootDirHandle = null;
+      appState.rootName = 'Comparación manual';
+      feedbackMgr.clearAll();
+      $('landing-view').classList.add('hidden');
+      $('workspace-view').classList.remove('hidden');
+      $('btn-reload-feedback').classList.add('hidden');
+      recomputeAndRender(false);
+    });
+
+    // Workspace controls
+    $('btn-toggle-sidebar').addEventListener('click', function () {
+      $('sidebar').classList.toggle('collapsed');
+    });
+
+    document.querySelectorAll('.segmented button[data-view]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('.segmented button[data-view]').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        appState.viewMode = btn.dataset.view;
+        appState.openComposer = null;
+        renderActiveFile();
+      });
+    });
+
+    document.querySelectorAll('.segmented button[data-context]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('.segmented button[data-context]').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        appState.fullContext = btn.dataset.context === 'full';
+        renderActiveFile();
+      });
+    });
+    $('chk-ignore-ws').addEventListener('change', function (e) {
+      appState.ignoreWhitespace = e.target.checked;
+      recomputeAndRender(true);
+    });
+    $('chk-include-other').addEventListener('change', function (e) {
+      appState.includeNonMd = e.target.checked;
+      recomputeAndRender(true);
+    });
+
+    $('file-search').addEventListener('input', function (e) {
+      appState.searchQuery = e.target.value;
+      renderSidebar();
+    });
+
+    document.querySelectorAll('#status-filter-chips .chip-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('#status-filter-chips .chip-btn').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        appState.filterStatus = btn.dataset.filter;
+        renderSidebar();
+      });
+    });
+
+    $('chk-file-reviewed').addEventListener('change', function (e) {
+      if (!appState.activePath) return;
+      feedbackMgr.toggleReviewed(appState.activePath, e.target.checked);
+      renderSidebar();
+      syncDirtyUI();
+    });
+
+    $('btn-add-file-comment').addEventListener('click', function () {
+      openComposerFor({ scope: 'file', side: null, lineNumber: null, blockIndex: null, excerpt: '' });
+    });
+
+    $('btn-prev-change').addEventListener('click', function () { navigateChange(-1); });
+    $('btn-next-change').addEventListener('click', function () { navigateChange(1); });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); navigateChange(-1); }
+      if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); navigateChange(1); }
+    });
+
+    // Comments drawer & Import/Export
+    $('btn-open-comments').addEventListener('click', function () {
+      $('comments-drawer').classList.toggle('hidden');
+      renderDrawerComments();
+    });
+    $('btn-close-drawer').addEventListener('click', function () {
+      $('comments-drawer').classList.add('hidden');
+    });
+    $('filter-comment-author').addEventListener('change', renderDrawerComments);
+    $('filter-comment-category').addEventListener('change', renderDrawerComments);
+
+    $('btn-import-feedback').addEventListener('click', function () {
+      $('input-feedback-files').value = '';
+      $('input-feedback-files').click();
+    });
+    $('input-feedback-files').addEventListener('change', async function (e) {
+      var files = e.target.files;
+      if (!files || files.length === 0) return;
+      var payloads = [];
+      for (var i = 0; i < files.length; i++) {
+        payloads.push({ filename: files[i].name, data: await files[i].text() });
+      }
+      var res = feedbackMgr.importFeedbackPayloads(payloads);
+      renderSidebar();
+      renderActiveFile();
+      renderDrawerComments();
+      syncDirtyUI();
+      showToast('Importados ' + res.importedFiles + ' ficheros (' + res.addedComments + ' nuevos, ' + res.skippedInvalid + ' omitidos).');
+    });
+
+    $('btn-refresh-feedback').addEventListener('click', function () {
+      refreshFeedbackFromDisk({ silentIfNoChanges: false });
+    });
+    $('btn-reload-feedback').addEventListener('click', function () {
+      refreshFeedbackFromDisk({ silentIfNoChanges: false });
+    });
+    $('btn-toggle-all-threads').addEventListener('click', function () {
+      if (!appState.activePath) return;
+      var hasOpen = Array.from(appState.expandedThreads).some(function (k) {
+        return k.indexOf(':' + appState.activePath) !== -1;
+      });
+      if (hasOpen) {
+        Array.from(appState.expandedThreads).forEach(function (k) {
+          if (k.indexOf(':' + appState.activePath) !== -1) appState.expandedThreads.delete(k);
+        });
+      } else {
+        var activeComments = feedbackMgr.getComments({ file: appState.activePath });
+        activeComments.forEach(function (c) {
+          appState.expandedThreads.add(threadKeyForTarget(appState.activePath, c));
+          if (c.lineNumber) {
+            appState.expandedThreads.add('line:' + appState.activePath + ':' + (c.side || 'after') + ':' + c.lineNumber);
+          }
+        });
+        var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+        if (activeF && activeF.isMarkdown) {
+          var blks = MarkdownVisualDiff.diffMarkdownBlocks(activeF.oldText, activeF.newText);
+          var mappedAll = mapCommentsToBlocks(blks, activeComments);
+          Object.keys(mappedAll).forEach(function (bIdx) {
+            if (mappedAll[bIdx].length > 0) appState.expandedThreads.add('blk:' + appState.activePath + ':' + bIdx);
+          });
+        }
+      }
+      renderActiveFilePreservingScroll();
+    });
+
+    $('btn-copy-md-summary').addEventListener('click', function () {
+      var md = feedbackMgr.exportMarkdownSummary({ reportMeta: appState.reportMeta || {} });
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(md).then(function () {
+          showToast('Resumen Markdown copiado al portapapeles.');
+        }).catch(function () {
+          downloadTextFile('resumen_feedback.md', md, 'text/markdown;charset=utf-8');
+        });
+      } else {
+        downloadTextFile('resumen_feedback.md', md, 'text/markdown;charset=utf-8');
+      }
+    });
+
+    $('btn-save-feedback').addEventListener('click', saveFeedbackAction);
+
+    // Author Modal
+    $('btn-edit-author').addEventListener('click', function () { openAuthorModal(null); });
+    $('btn-cancel-author').addEventListener('click', function () {
+      pendingAuthorCallback = null;
+      $('modal-author').classList.add('hidden');
+    });
+    $('btn-save-author').addEventListener('click', function () {
+      var val = $('modal-author-input').value.trim();
+      if (!val) return;
+      feedbackMgr.setAuthor(val);
+      syncAuthorUI();
+      $('modal-author').classList.add('hidden');
+      if (pendingAuthorCallback) {
+        var cb = pendingAuthorCallback;
+        pendingAuthorCallback = null;
+        cb(val);
+      }
+    });
+
+    // Snapshot Export Modal
+    $('btn-export-snapshot').addEventListener('click', function () {
+      $('snap-title').value = (appState.reportMeta && appState.reportMeta.title) || 'Informe de Cambios Documentales';
+      $('modal-snapshot').classList.remove('hidden');
+    });
+    $('btn-cancel-snapshot').addEventListener('click', function () {
+      $('modal-snapshot').classList.add('hidden');
+    });
+    $('btn-confirm-snapshot').addEventListener('click', function () {
+      var title = $('snap-title').value.trim() || 'Informe de Cambios Documentales';
+      var note = $('snap-note').value.trim();
+      var includeComments = $('snap-include-comments').checked;
+      var nowIso = new Date().toISOString();
+
+      var snap = {
+        schemaVersion: '1.0',
+        generatedAt: nowIso,
+        reportMeta: { title: title, note: note },
+        beforeLabel: appState.beforeLabel,
+        afterLabel: appState.afterLabel,
+        beforeMap: appState.beforeMap,
+        afterMap: appState.afterMap,
+        feedback: includeComments ? feedbackMgr.exportFeedbackJson({
+          onlyCurrentAuthor: false,
+          reportMeta: { title: title },
+          totalFiles: appState.comparison ? appState.comparison.stats.totalFiles : 0
+        }) : null
+      };
+
+      var html = SnapshotExporter.buildSnapshotHtml(INITIAL_SHELL_HTML, snap);
+      var dateStr = nowIso.slice(0, 10);
+      downloadTextFile('informe_cambios_' + dateStr + '.html', html, 'text/html;charset=utf-8');
+      if (includeComments && feedbackMgr.isDirty()) {
+        feedbackMgr.markSaved();
+        syncDirtyUI();
+      }
+      $('modal-snapshot').classList.add('hidden');
+      showToast('Informe HTML autocontenido descargado.');
+    });
+
+    $('btn-print').addEventListener('click', function () { window.print(); });
+
+    $('btn-change-folder').addEventListener('click', function () {
+      if (feedbackMgr.isDirty()) {
+        if (!window.confirm('Tienes cambios en tus comentarios que aún no has guardado en un fichero JSON. ¿Seguro que quieres salir y descartarlos?')) {
+          return;
+        }
+        feedbackMgr.markSaved();
+      }
+      $('workspace-view').classList.add('hidden');
+      $('landing-view').classList.remove('hidden');
+      syncDirtyUI();
+    });
+
+    syncAuthorUI();
+
+    // Check if opened as an exported Snapshot HTML
+    var embeddedEl = $('embedded-diff-data');
+    if (embeddedEl && embeddedEl.textContent && embeddedEl.textContent.trim() !== 'null') {
+      try {
+        var snapData = JSON.parse(embeddedEl.textContent);
+        if (snapData && snapData.beforeMap && snapData.afterMap) {
+          appState.beforeMap = snapData.beforeMap;
+          appState.afterMap = snapData.afterMap;
+          appState.beforeLabel = snapData.beforeLabel || 'antes';
+          appState.afterLabel = snapData.afterLabel || 'despues';
+          appState.reportMeta = snapData.reportMeta || { title: 'Informe de Cambios' };
+          appState.isSnapshotMode = true;
+
+          feedbackMgr.clearAll();
+          if (snapData.feedback) {
+            feedbackMgr.importFeedbackPayloads([{ filename: 'snapshot', data: snapData.feedback }]);
+          }
+
+          $('landing-view').classList.add('hidden');
+          $('workspace-view').classList.remove('hidden');
+          $('topbar-title').textContent = appState.reportMeta.title || 'Informe de Cambios';
+          $('snapshot-banner').classList.remove('hidden');
+          $('snapshot-banner-title').textContent = appState.reportMeta.title || 'Informe de Cambios';
+          $('snapshot-banner-note').textContent = appState.reportMeta.note || '';
+          $('snapshot-banner-date').textContent = snapData.generatedAt ? 'Generado: ' + snapData.generatedAt.slice(0, 10) : '';
+          recomputeAndRender(false);
+        }
+      } catch (err) {
+        showToast('Error al leer los datos incrustados del informe.');
+      }
+    }
+  }
+
+  if (typeof document !== 'undefined' && document.getElementById('app-root')) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initApp);
+    } else {
+      initApp();
+    }
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+</body>
+</html>

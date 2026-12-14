@@ -1,0 +1,52 @@
+{
+  "schemaVersion": "1.0",
+  "exportedAt": "2026-12-14T14:05:00.000Z",
+  "reviewer": "Carlos Ruiz",
+  "reportMeta": {
+    "title": "Revisión Documentación Corporativa 2026"
+  },
+  "summary": {
+    "totalFiles": 5,
+    "reviewedFiles": 1,
+    "totalComments": 2,
+    "byCategory": {
+      "suggestion": 0,
+      "question": 0,
+      "blocker": 0,
+      "approval": 2
+    }
+  },
+  "reviewedPaths": [
+    "guias/onboarding-clientes.md"
+  ],
+  "comments": [
+    {
+      "id": "cmt_sample_carlos_1",
+      "file": "guias/onboarding-clientes.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 34,
+      "blockIndex": null,
+      "excerpt": "## Fase 4: Formación rápida y material de apoyo",
+      "category": "approval",
+      "author": "Carlos Ruiz",
+      "text": "Muy buena incorporación la fase de píldoras formativas; reduce mucho las dudas de la primera semana.",
+      "createdAt": "2026-12-14T14:00:00.000Z",
+      "updatedAt": "2026-12-14T14:00:00.000Z"
+    },
+    {
+      "id": "cmt_sample_carlos_2",
+      "file": "politica-vacaciones.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 26,
+      "blockIndex": null,
+      "excerpt": "> **Nota importante:** Durante los periodos de cierre trimestral no se aprobarán ausencias simultáneas superiores al 30% del equipo, salvo autorización expresa de Dirección.",
+      "category": "approval",
+      "author": "Carlos Ruiz",
+      "text": "De acuerdo con ampliar el límite del 20% al 30% con visto bueno de Dirección.",
+      "createdAt": "2026-12-14T14:04:00.000Z",
+      "updatedAt": "2026-12-14T14:04:00.000Z"
+    }
+  ]
+}
