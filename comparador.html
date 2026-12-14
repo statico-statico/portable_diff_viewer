@@ -300,7 +300,7 @@
   }
   .dual-drop-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     gap: 12px;
     margin-top: 12px;
   }
@@ -382,6 +382,68 @@
     color: var(--text-muted);
     cursor: pointer;
     user-select: none;
+  }
+  .auto-refresh-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    height: 28px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .auto-refresh-control.is-unavailable {
+    opacity: 0.55;
+  }
+  .auto-refresh-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    user-select: none;
+    color: var(--text);
+    font-weight: 500;
+  }
+  .auto-refresh-toggle input {
+    margin: 0;
+    cursor: pointer;
+  }
+  .auto-refresh-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-subtle);
+    flex-shrink: 0;
+  }
+  @keyframes autoRefreshPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+  .auto-refresh-control.is-active .auto-refresh-dot {
+    background: var(--add-border);
+    animation: autoRefreshPulse 2s ease-in-out infinite;
+  }
+  .auto-refresh-input {
+    width: 52px;
+    padding: 1px 4px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .auto-refresh-input:focus {
+    outline: 2px solid var(--accent-soft);
+    border-color: var(--accent);
+  }
+  .auto-refresh-unit {
+    color: var(--text-muted);
+    font-size: 11px;
   }
 
   .snapshot-banner {
@@ -912,7 +974,74 @@
     padding: 8px 10px;
     margin-bottom: 6px;
   }
+  .comment-card.is-resolved {
+    opacity: 0.76;
+    border-color: var(--add-border);
+  }
   .comment-card:last-child { margin-bottom: 0; }
+  .comment-replies {
+    margin-top: 8px;
+    margin-left: 14px;
+    padding-left: 10px;
+    border-left: 2px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .reply-card {
+    background: var(--surface);
+    border: 1px solid var(--border-soft);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12.5px;
+  }
+  .resolved-badge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--cat-approval-bg);
+    color: var(--cat-approval-fg);
+  }
+  .relocation-badge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--mod-bg);
+    color: var(--mod-text);
+  }
+  .comment-quote {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--surface-2);
+    padding: 3px 6px;
+    border-radius: 4px;
+    margin-top: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .comment-bubble-btn.all-resolved {
+    background: var(--cat-approval-bg);
+    color: var(--cat-approval-fg);
+    border-color: var(--add-border);
+  }
+  .outdated-comments-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--mod-bg);
+    color: var(--mod-text);
+    border: 1px solid var(--mod-border);
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+  }
   .comment-head {
     display: flex;
     align-items: center;
@@ -1197,7 +1326,7 @@
   }
 
   @media print {
-    .topbar, .sidebar, .drawer, .file-header button, .line-add-btn, .blk-comment-btn,
+    .topbar, .auto-refresh-control, .sidebar, .drawer, .file-header button, .line-add-btn, .blk-comment-btn,
     .comment-composer, .hunk-expand-btn, .snapshot-banner .btn, .toast-container {
       display: none !important;
     }
@@ -1247,18 +1376,23 @@
       <input id="input-bundle-dir" type="file" webkitdirectory directory multiple class="hidden">
       <input id="input-before-dir" type="file" webkitdirectory directory multiple class="hidden">
       <input id="input-after-dir" type="file" webkitdirectory directory multiple class="hidden">
+      <input id="input-feedback-dir" type="file" webkitdirectory directory multiple class="hidden">
       <input id="input-feedback-files" type="file" accept=".json,application/json" multiple class="hidden">
 
       <details class="manual-loader">
-        <summary>Opciones avanzadas: elegir las carpetas antes/ y despues/ por separado</summary>
+        <summary>Opciones avanzadas: elegir las carpetas antes/, despues/ y feedback/ por separado (útil para Ronda 2)</summary>
         <div class="dual-drop-grid">
           <div id="drop-before-only" class="mini-dropzone">
             <div><strong>📁 Carpeta ANTES</strong></div>
-            <div id="before-only-status" style="color:var(--text-muted);margin-top:4px;">Haz clic o arrastra la carpeta antes/</div>
+            <div id="before-only-status" style="color:var(--text-muted);margin-top:4px;">Haz clic o arrastra antes/ (o v2)</div>
           </div>
           <div id="drop-after-only" class="mini-dropzone">
             <div><strong>📁 Carpeta DESPUÉS</strong></div>
-            <div id="after-only-status" style="color:var(--text-muted);margin-top:4px;">Haz clic o arrastra la carpeta despues/</div>
+            <div id="after-only-status" style="color:var(--text-muted);margin-top:4px;">Haz clic o arrastra despues/ (o despues_2/)</div>
+          </div>
+          <div id="drop-feedback-only" class="mini-dropzone">
+            <div><strong>💬 Carpeta FEEDBACK (opcional)</strong></div>
+            <div id="feedback-only-status" style="color:var(--text-muted);margin-top:4px;">Haz clic o arrastra feedback/ para reubicar comentarios</div>
           </div>
         </div>
         <div style="margin-top:10px;display:flex;justify-content:flex-end;">
@@ -1299,6 +1433,15 @@
         <button id="btn-status-summary" class="btn btn-sm" type="button" title="Ver resumen ejecutivo y semáforo de revisión">📊 Resumen</button>
         <button id="btn-open-comments" class="btn btn-sm" type="button">💬 Comentarios <span id="total-comments-badge" class="comment-count-badge">0</span></button>
         <button id="btn-refresh-feedback" class="btn btn-sm" type="button" title="Refrescar comentarios JSON de la carpeta feedback/">🔄 Refrescar</button>
+        <div id="auto-refresh-control" class="auto-refresh-control" title="Refresco automático de comentarios desde feedback/">
+          <label class="auto-refresh-toggle">
+            <input id="chk-auto-refresh" type="checkbox" checked>
+            <span class="auto-refresh-dot" aria-hidden="true"></span>
+            <span>Auto</span>
+          </label>
+          <input id="input-auto-refresh-sec" class="auto-refresh-input" type="number" min="5" max="3600" step="5" value="30" aria-label="Segundos entre refrescos automáticos" title="Intervalo de refresco automático en segundos (5 a 3600)">
+          <span class="auto-refresh-unit">s</span>
+        </div>
         <button id="btn-save-feedback" class="btn btn-sm btn-success" type="button">💾 Guardar feedback</button>
         <span id="dirty-indicator" class="pill pill-saved hidden">✓ Guardado</span>
         <button id="btn-export-snapshot" class="btn btn-sm" type="button">📦 Exportar HTML</button>
@@ -1377,6 +1520,7 @@
         <div class="drawer-controls">
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button id="btn-filter-my-comments" class="btn btn-sm" type="button" title="Ver solo mis comentarios">👤 Mis comentarios</button>
+            <button id="btn-filter-pending-comments" class="btn btn-sm" type="button" title="Ver solo comentarios abiertos/pendientes">⏳ Solo pendientes</button>
             <select id="filter-comment-author" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface);">
               <option value="all">Todos los autores</option>
             </select>
@@ -1489,6 +1633,7 @@
             <th>Dudas</th>
             <th>Sug.</th>
             <th>Aprob.</th>
+            <th>Resueltos</th>
           </tr>
         </thead>
         <tbody id="summary-table-body"></tbody>
@@ -2230,6 +2375,7 @@
       buildHunks: buildHunks,
       buildSplitRows: buildSplitRows,
       buildSplitHunks: buildSplitHunks,
+      matchDeleteInsertBlock: matchDeleteInsertBlock,
       _myersRaw: myersRaw
     };
   })();
@@ -3323,12 +3469,17 @@
       return clean || 'anonimo';
     }
 
-    function buildFeedbackFilename(author, dateObj) {
-      var d = dateObj || new Date();
-      var yyyy = d.getFullYear();
-      var mm = String(d.getMonth() + 1).padStart(2, '0');
-      var dd = String(d.getDate()).padStart(2, '0');
-      return 'feedback_' + slugifyAuthor(author) + '_' + yyyy + '-' + mm + '-' + dd + '.json';
+    function buildFeedbackFilename(author, optionsOrDate) {
+      var opts = (optionsOrDate && !(optionsOrDate instanceof Date)) ? optionsOrDate : {};
+      var base = 'feedback_' + slugifyAuthor(author);
+      if (opts.includeDate) {
+        var d = opts.date || (optionsOrDate instanceof Date ? optionsOrDate : new Date());
+        var yyyy = d.getFullYear();
+        var mm = String(d.getMonth() + 1).padStart(2, '0');
+        var dd = String(d.getDate()).padStart(2, '0');
+        return base + '_' + yyyy + '-' + mm + '-' + dd + '.json';
+      }
+      return base + '.json';
     }
 
     function createManager(opts) {
@@ -3341,6 +3492,8 @@
         comments: [],
         reviewedPaths: new Set(),
         reviewedByPath: Object.create(null),
+        resolutions: Object.create(null),
+        deletedIds: new Set(),
         dirty: false,
         dirtyCount: 0,
         loadedFiles: []
@@ -3353,6 +3506,8 @@
           storage.setItem(storageKey, JSON.stringify({
             comments: state.comments,
             reviewedPaths: Array.from(state.reviewedPaths),
+            resolutions: state.resolutions,
+            deletedIds: Array.from(state.deletedIds),
             dirty: state.dirty,
             dirtyCount: state.dirtyCount
           }));
@@ -3367,6 +3522,8 @@
           var parsed = JSON.parse(raw);
           if (Array.isArray(parsed.comments)) state.comments = parsed.comments;
           if (Array.isArray(parsed.reviewedPaths)) state.reviewedPaths = new Set(parsed.reviewedPaths);
+          if (parsed.resolutions && typeof parsed.resolutions === 'object') state.resolutions = parsed.resolutions;
+          if (Array.isArray(parsed.deletedIds)) state.deletedIds = new Set(parsed.deletedIds);
           state.dirty = !!parsed.dirty;
           state.dirtyCount = Number(parsed.dirtyCount) || 0;
           return true;
@@ -3388,15 +3545,18 @@
 
       function addComment(data) {
         var now = new Date().toISOString();
-        var cat = CATEGORIES[data.category] ? data.category : 'suggestion';
+        var isReply = !!data.parentId;
+        var cat = isReply ? 'reply' : (CATEGORIES[data.category] ? data.category : 'suggestion');
         var comment = {
           id: data.id || ('cmt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+          parentId: data.parentId || null,
           file: String(data.file || ''),
           scope: data.scope || 'file',
           side: data.side || null,
           lineNumber: typeof data.lineNumber === 'number' ? data.lineNumber : null,
           blockIndex: typeof data.blockIndex === 'number' ? data.blockIndex : null,
           excerpt: String(data.excerpt || '').slice(0, 180),
+          anchor: data.anchor || null,
           category: cat,
           author: String(data.author || state.author || 'Anónimo').trim() || 'Anónimo',
           text: String(data.text || '').trim(),
@@ -3408,6 +3568,51 @@
         state.dirtyCount++;
         persistDraft();
         return comment;
+      }
+
+      function addReply(parentId, patch) {
+        var parent = state.comments.find(function (c) { return c.id === parentId; });
+        if (!parent) return null;
+        return addComment({
+          parentId: parent.id,
+          file: parent.file,
+          scope: parent.scope,
+          side: parent.side,
+          lineNumber: parent.lineNumber,
+          blockIndex: parent.blockIndex,
+          excerpt: parent.excerpt,
+          author: (patch && patch.author) || state.author,
+          text: (patch && patch.text) || ''
+        });
+      }
+
+      function getReplies(parentId) {
+        return state.comments
+          .filter(function (c) { return c.parentId === parentId; })
+          .sort(function (a, b) { return String(a.createdAt).localeCompare(String(b.createdAt)); });
+      }
+
+      function setCommentResolution(commentId, status, note) {
+        var st = status === 'resolved' ? 'resolved' : 'open';
+        state.resolutions[commentId] = {
+          status: st,
+          by: state.author || 'Anónimo',
+          at: new Date().toISOString(),
+          note: String(note || '').trim()
+        };
+        state.dirty = true;
+        state.dirtyCount++;
+        persistDraft();
+        return state.resolutions[commentId];
+      }
+
+      function getCommentResolution(commentId) {
+        return state.resolutions[commentId] || { status: 'open', by: null, at: null, note: '' };
+      }
+
+      function isCommentResolved(commentId) {
+        var res = state.resolutions[commentId];
+        return !!(res && res.status === 'resolved');
       }
 
       function updateComment(id, patch) {
@@ -3427,7 +3632,13 @@
 
       function deleteComment(id) {
         var before = state.comments.length;
-        state.comments = state.comments.filter(function (c) { return c.id !== id; });
+        state.comments = state.comments.filter(function (c) {
+          if (c.id === id) {
+            state.deletedIds.add(c.id);
+            return false;
+          }
+          return true;
+        });
         if (state.comments.length !== before) {
           state.dirty = true;
           state.dirtyCount++;
@@ -3482,6 +3693,8 @@
         state.comments = [];
         state.reviewedPaths = new Set();
         state.reviewedByPath = Object.create(null);
+        state.resolutions = Object.create(null);
+        state.deletedIds = new Set();
         state.dirty = false;
         state.dirtyCount = 0;
         state.loadedFiles = [];
@@ -3491,9 +3704,12 @@
       function getComments(filter) {
         var f = filter || {};
         return state.comments.filter(function (c) {
+          if (f.onlyRoot && c.parentId) return false;
           if (f.file && c.file !== f.file) return false;
           if (f.author && f.author !== 'all' && c.author !== f.author) return false;
           if (f.category && f.category !== 'all' && c.category !== f.category) return false;
+          if (f.resolution === 'open' && isCommentResolved(c.id)) return false;
+          if (f.resolution === 'resolved' && !isCommentResolved(c.id)) return false;
           return true;
         });
       }
@@ -3516,6 +3732,14 @@
             })
           : state.comments.slice();
 
+        var exportedResolutions = Object.create(null);
+        Object.keys(state.resolutions).forEach(function (cid) {
+          var r = state.resolutions[cid];
+          if (!onlyCurrent || FolderLoader.stripAccents(r.by || '') === FolderLoader.stripAccents(currentAuthor)) {
+            exportedResolutions[cid] = r;
+          }
+        });
+
         var byCategory = { suggestion: 0, question: 0, blocker: 0, approval: 0 };
         for (var i = 0; i < exportedComments.length; i++) {
           var cat = exportedComments[i].category;
@@ -3523,7 +3747,7 @@
         }
 
         return {
-          schemaVersion: '1.0',
+          schemaVersion: '1.1',
           exportedAt: new Date().toISOString(),
           reviewer: currentAuthor,
           reportMeta: ex.reportMeta || {},
@@ -3534,6 +3758,8 @@
             byCategory: byCategory
           },
           reviewedPaths: Array.from(state.reviewedPaths).sort(),
+          deletedIds: Array.from(state.deletedIds).sort(),
+          resolutions: exportedResolutions,
           comments: exportedComments
         };
       }
@@ -3542,6 +3768,8 @@
         var importedFiles = 0;
         var addedComments = 0;
         var updatedComments = 0;
+        var updatedResolutions = 0;
+        var updatedReviews = 0;
         var skippedInvalid = 0;
 
         var byId = Object.create(null);
@@ -3566,6 +3794,13 @@
           if (item.filename && state.loadedFiles.indexOf(item.filename) === -1) {
             state.loadedFiles.push(item.filename);
           }
+          if (Array.isArray(data.deletedIds)) {
+            for (var d = 0; d < data.deletedIds.length; d++) {
+              if (typeof data.deletedIds[d] === 'string') {
+                state.deletedIds.add(data.deletedIds[d]);
+              }
+            }
+          }
           if (Array.isArray(data.reviewedPaths)) {
             var reviewerName = String(data.reviewer || 'Anónimo').trim() || 'Anónimo';
             for (var r = 0; r < data.reviewedPaths.length; r++) {
@@ -3573,22 +3808,44 @@
                 var rp = data.reviewedPaths[r];
                 state.reviewedPaths.add(rp);
                 if (!state.reviewedByPath[rp]) state.reviewedByPath[rp] = new Set();
-                state.reviewedByPath[rp].add(reviewerName);
+                if (!state.reviewedByPath[rp].has(reviewerName)) {
+                  state.reviewedByPath[rp].add(reviewerName);
+                  updatedReviews++;
+                }
               }
             }
+          }
+          if (data.resolutions && typeof data.resolutions === 'object') {
+            Object.keys(data.resolutions).forEach(function (cid) {
+              var incRes = data.resolutions[cid];
+              if (!incRes || typeof incRes !== 'object') return;
+              var curRes = state.resolutions[cid];
+              if (!curRes || String(incRes.at || '') > String(curRes.at || '')) {
+                state.resolutions[cid] = {
+                  status: incRes.status === 'resolved' ? 'resolved' : 'open',
+                  by: String(incRes.by || data.reviewer || 'Anónimo'),
+                  at: incRes.at || new Date().toISOString(),
+                  note: String(incRes.note || '')
+                };
+                updatedResolutions++;
+              }
+            });
           }
           for (var c = 0; c < data.comments.length; c++) {
             var inc = data.comments[c];
             if (!inc || !inc.id || typeof inc.text !== 'string') continue;
+            if (state.deletedIds.has(String(inc.id))) continue;
             var normalized = {
               id: String(inc.id),
+              parentId: inc.parentId ? String(inc.parentId) : null,
               file: String(inc.file || ''),
               scope: inc.scope || 'file',
               side: inc.side || null,
               lineNumber: typeof inc.lineNumber === 'number' ? inc.lineNumber : null,
               blockIndex: typeof inc.blockIndex === 'number' ? inc.blockIndex : null,
               excerpt: String(inc.excerpt || '').slice(0, 180),
-              category: CATEGORIES[inc.category] ? inc.category : 'suggestion',
+              anchor: inc.anchor || null,
+              category: inc.parentId ? 'reply' : (CATEGORIES[inc.category] ? inc.category : 'suggestion'),
               author: String(inc.author || data.reviewer || 'Anónimo'),
               text: String(inc.text),
               createdAt: inc.createdAt || new Date().toISOString(),
@@ -3607,11 +3864,24 @@
           }
         }
 
+        // Purge any comment marked deleted by tombstones
+        var removedComments = 0;
+        if (state.deletedIds.size > 0) {
+          var beforePurgeLen = state.comments.length;
+          state.comments = state.comments.filter(function (c) { return !state.deletedIds.has(c.id); });
+          removedComments = beforePurgeLen - state.comments.length;
+        }
+
+        var hasChanges = (addedComments + updatedComments + updatedResolutions + removedComments + updatedReviews) > 0;
         persistDraft();
         return {
           importedFiles: importedFiles,
           addedComments: addedComments,
           updatedComments: updatedComments,
+          updatedResolutions: updatedResolutions,
+          removedComments: removedComments,
+          updatedReviews: updatedReviews,
+          hasChanges: hasChanges,
           skippedInvalid: skippedInvalid
         };
       }
@@ -3668,6 +3938,7 @@
           questionFiles: 0,
           suggestionFiles: 0,
           totalComments: 0,
+          resolvedComments: 0,
           reviewedFilesCount: 0,
           uniqueReviewers: []
         };
@@ -3675,12 +3946,18 @@
 
         for (var i = 0; i < fileList.length; i++) {
           var f = fileList[i];
-          var fc = getComments({ file: f.path });
-          var counts = { blocker: 0, question: 0, suggestion: 0, approval: 0, total: fc.length };
+          var fc = getComments({ file: f.path, onlyRoot: true });
+          var counts = { blocker: 0, question: 0, suggestion: 0, approval: 0, resolved: 0, total: fc.length };
           for (var j = 0; j < fc.length; j++) {
-            var cat = fc[j].category;
-            if (Object.prototype.hasOwnProperty.call(counts, cat)) counts[cat]++;
-            if (fc[j].author) reviewerSet[fc[j].author] = true;
+            var cm = fc[j];
+            if (cm.author) reviewerSet[cm.author] = true;
+            if (isCommentResolved(cm.id)) {
+              counts.resolved++;
+              totals.resolvedComments++;
+            } else {
+              var cat = cm.category;
+              if (Object.prototype.hasOwnProperty.call(counts, cat)) counts[cat]++;
+            }
           }
           var reviewers = getReviewersForPath(f.path);
           reviewers.forEach(function (rv) { reviewerSet[rv] = true; });
@@ -3726,6 +4003,11 @@
         setAuthor: setAuthor,
         getAuthor: getAuthor,
         addComment: addComment,
+        addReply: addReply,
+        getReplies: getReplies,
+        setCommentResolution: setCommentResolution,
+        getCommentResolution: getCommentResolution,
+        isCommentResolved: isCommentResolved,
         updateComment: updateComment,
         deleteComment: deleteComment,
         toggleReviewed: toggleReviewed,
@@ -3755,7 +4037,7 @@
     function exportStatusSummaryCsv(summary) {
       var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
       var lines = [
-        ['Semáforo', 'Archivo', 'Estado Documento', 'Líneas +', 'Líneas -', 'Revisado por', 'Nº Revisores', 'Bloqueantes', 'Dudas', 'Sugerencias', 'Aprobados', 'Total Comentarios']
+        ['Semáforo', 'Archivo', 'Estado Documento', 'Líneas +', 'Líneas -', 'Revisado por', 'Nº Revisores', 'Bloqueantes', 'Dudas', 'Sugerencias', 'Aprobados', 'Resueltos', 'Total Hilos']
           .map(csvCell).join(';')
       ];
       (summary.rows || []).forEach(function (r) {
@@ -3771,13 +4053,14 @@
           r.counts.question,
           r.counts.suggestion,
           r.counts.approval,
+          r.counts.resolved,
           r.counts.total
         ].map(csvCell).join(';'));
       });
       return '\uFEFF' + lines.join('\r\n');
     }
 
-    function exportStatusSummaryMarkdown(summary, allComments) {
+    function exportStatusSummaryMarkdown(summary, allComments, isResolvedFn) {
       var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
       var t = summary.totals;
       var lines = [
@@ -3786,10 +4069,10 @@
         '**Título:** ' + ((summary.reportMeta && summary.reportMeta.title) || 'Revisión de cambios'),
         '**Fecha:** ' + String(summary.generatedAt || '').slice(0, 10),
         '**Participantes:** ' + (t.uniqueReviewers.length ? t.uniqueReviewers.join(', ') : 'Sin participantes registrados'),
-        '**Resumen:** ' + t.totalFiles + ' archivos (' + t.readyFiles + ' listos, ' + t.blockerFiles + ' con bloqueantes, ' + t.questionFiles + ' con dudas, ' + t.suggestionFiles + ' con sugerencias) · ' + t.totalComments + ' comentarios totales.',
+        '**Resumen:** ' + t.totalFiles + ' archivos (' + t.readyFiles + ' listos, ' + t.blockerFiles + ' con bloqueantes, ' + t.questionFiles + ' con dudas, ' + t.suggestionFiles + ' con sugerencias) · ' + t.totalComments + ' hilos (' + (t.resolvedComments || 0) + ' resueltos).',
         '',
-        '| Semáforo | Archivo | Estado | Revisado por | Bloq. | Dudas | Sug. | Aprob. |',
-        '| --- | --- | --- | --- | --- | --- | --- | --- |'
+        '| Semáforo | Archivo | Estado | Revisado por | Bloq. | Dudas | Sug. | Aprob. | Resueltos |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'
       ];
       (summary.rows || []).forEach(function (r) {
         lines.push(
@@ -3800,11 +4083,14 @@
           ' | ' + r.counts.blocker +
           ' | ' + r.counts.question +
           ' | ' + r.counts.suggestion +
-          ' | ' + r.counts.approval + ' |'
+          ' | ' + r.counts.approval +
+          ' | ' + r.counts.resolved + ' |'
         );
       });
 
       var critical = (allComments || []).filter(function (c) {
+        if (c.parentId) return false;
+        if (typeof isResolvedFn === 'function' && isResolvedFn(c.id)) return false;
         return c.category === 'blocker' || c.category === 'question';
       });
       if (critical.length > 0) {
@@ -3873,6 +4159,505 @@
   })();
 
   /* ========================================================================
+   * 5B. COMMENT RELOCATOR (Multi-Round & Version-Rotation Anchor Resolver)
+   * ======================================================================== */
+  var CommentRelocator = (function () {
+    function splitLinesRaw(text) {
+      var norm = DiffEngine.normalizeLineEndings(text || '');
+      if (norm === '') return [];
+      var lines = norm.split('\n');
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+      return lines;
+    }
+
+    function computeSectionHeadings(lines) {
+      var headings = new Array(lines.length);
+      var current = '';
+      for (var i = 0; i < lines.length; i++) {
+        var m = lines[i].match(/^(#{1,6}\s+.+)$/);
+        if (m) current = m[1].trim();
+        headings[i] = current;
+      }
+      return headings;
+    }
+
+    function captureAnchor(file, side, lineNumber) {
+      if (!file || !lineNumber) return null;
+      var text = side === 'before' ? file.oldText : file.newText;
+      var lines = splitLinesRaw(text);
+      if (lineNumber < 1 || lineNumber > lines.length) return null;
+      var headings = computeSectionHeadings(lines);
+      var idx = lineNumber - 1;
+      return {
+        lineNumber: lineNumber,
+        side: side || 'after',
+        exactText: lines[idx].slice(0, 400),
+        contextBefore: idx > 0 ? lines[idx - 1].slice(0, 200) : '',
+        contextAfter: idx + 1 < lines.length ? lines[idx + 1].slice(0, 200) : '',
+        sectionHeading: headings[idx] || ''
+      };
+    }
+
+    function findBestLine(lines, headings, anchor) {
+      if (!lines || lines.length === 0) return null;
+      var targetTrim = String(anchor.exactText || '').trim();
+      var origLn = anchor.lineNumber;
+
+      // Blank line anchor matching
+      if (!targetTrim) {
+        if (origLn && origLn >= 1 && origLn <= lines.length && !lines[origLn - 1].trim()) {
+          var bPrevOk = !anchor.contextBefore || (origLn > 1 && lines[origLn - 2].trim() === anchor.contextBefore.trim());
+          var bNextOk = !anchor.contextAfter || (origLn < lines.length && lines[origLn].trim() === anchor.contextAfter.trim());
+          if (bPrevOk || bNextOk) return { lineNumber: origLn, level: 'exact', confidence: 1 };
+        }
+        if (anchor.contextBefore || anchor.contextAfter) {
+          var bestBlank = -1;
+          var bestBlankScore = -1;
+          for (var bi = 0; bi < lines.length; bi++) {
+            if (lines[bi].trim()) continue;
+            var bs = 0;
+            if (anchor.contextBefore && bi > 0 && lines[bi - 1].trim() === anchor.contextBefore.trim()) bs += 2;
+            if (anchor.contextAfter && bi + 1 < lines.length && lines[bi + 1].trim() === anchor.contextAfter.trim()) bs += 2;
+            if (anchor.sectionHeading && headings[bi] === anchor.sectionHeading) bs += 1;
+            if (bs > bestBlankScore) {
+              bestBlankScore = bs;
+              bestBlank = bi + 1;
+            }
+          }
+          if (bestBlank !== -1 && bestBlankScore >= 2) {
+            return { lineNumber: bestBlank, level: bestBlank === origLn ? 'exact' : 'relocated', confidence: 0.9 };
+          }
+        }
+        return null;
+      }
+
+      // Level 1: Exact match at same lineNumber
+      if (origLn && origLn >= 1 && origLn <= lines.length && lines[origLn - 1].trim() === targetTrim) {
+        return { lineNumber: origLn, level: 'exact', confidence: 1 };
+      }
+
+      // Level 2: Exact text match elsewhere (disambiguated by context + section + proximity)
+      var exactMatches = [];
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].trim() === targetTrim) {
+          var sc = 0;
+          if (anchor.contextBefore && i > 0 && lines[i - 1].trim() === anchor.contextBefore.trim()) sc += 2;
+          if (anchor.contextAfter && i + 1 < lines.length && lines[i + 1].trim() === anchor.contextAfter.trim()) sc += 2;
+          if (anchor.sectionHeading && headings[i] === anchor.sectionHeading) sc += 1;
+          if (origLn) sc -= Math.abs((i + 1) - origLn) * 0.0001;
+          exactMatches.push({ lineNumber: i + 1, score: sc });
+        }
+      }
+      if (exactMatches.length > 0) {
+        exactMatches.sort(function (a, b) { return b.score - a.score; });
+        return { lineNumber: exactMatches[0].lineNumber, level: 'relocated', confidence: 0.95 };
+      }
+
+      // Level 3: Fuzzy match via wordDiff similarity >= 0.50
+      if (targetTrim.length >= 4) {
+        var bestLn = -1;
+        var bestSim = 0;
+        var bestRawSim = 0;
+        for (var j = 0; j < lines.length; j++) {
+          var candTrim = lines[j].trim();
+          if (!candTrim) continue;
+          var wd = DiffEngine.wordDiff(targetTrim, candTrim);
+          if (wd.similarity < 0.50) continue;
+          var score = wd.similarity;
+          if (anchor.sectionHeading && headings[j] === anchor.sectionHeading) score += 0.08;
+          if (anchor.contextBefore && j > 0 && lines[j - 1].trim() === anchor.contextBefore.trim()) score += 0.06;
+          if (anchor.contextAfter && j + 1 < lines.length && lines[j + 1].trim() === anchor.contextAfter.trim()) score += 0.06;
+          if (score > bestSim) {
+            bestSim = score;
+            bestRawSim = wd.similarity;
+            bestLn = j + 1;
+          }
+        }
+        if (bestLn !== -1) {
+          return { lineNumber: bestLn, level: 'fuzzy', confidence: bestRawSim };
+        }
+      }
+
+      return null;
+    }
+
+    function projectOldLineThroughOps(oldLineNum, ops, anchor, newHeadings) {
+      if (!ops || !oldLineNum) return null;
+      var i = 0;
+      while (i < ops.length) {
+        var op = ops[i];
+        if (op.type === 'equal') {
+          if (op.oldLine === oldLineNum) {
+            return { side: 'after', lineNumber: op.newLine, status: 'relocated', note: 'Proyectado desde L' + oldLineNum };
+          }
+          i++;
+        } else if (op.type === 'delete') {
+          var dels = [];
+          var inss = [];
+          var targetDelIdx = -1;
+          while (i < ops.length && ops[i].type === 'delete') {
+            if (ops[i].oldLine === oldLineNum) targetDelIdx = dels.length;
+            dels.push(ops[i]);
+            i++;
+          }
+          while (i < ops.length && ops[i].type === 'insert') {
+            inss.push(ops[i]);
+            i++;
+          }
+          if (targetDelIdx !== -1) {
+            if (inss.length > 0) {
+              var pairs = DiffEngine.matchDeleteInsertBlock(dels, inss, 0.30);
+              var matched = pairs.find(function (p) { return p.dIdx === targetDelIdx; });
+              if (matched) {
+                return {
+                  side: 'after',
+                  lineNumber: inss[matched.iIdx].newLine,
+                  status: 'projected',
+                  note: 'Proyectado desde versión anterior (L' + oldLineNum + ')'
+                };
+              }
+              var usedIns = new Set();
+              pairs.forEach(function (p) { usedIns.add(p.iIdx); });
+              var bestUnmatched = null;
+              var bestDist = Infinity;
+              for (var ui = 0; ui < inss.length; ui++) {
+                if (!usedIns.has(ui) && inss[ui].text.trim()) {
+                  var candNewLn = inss[ui].newLine;
+                  if (anchor && anchor.sectionHeading && newHeadings && newHeadings[candNewLn - 1] !== anchor.sectionHeading) {
+                    continue;
+                  }
+                  var dist = Math.abs(ui - targetDelIdx);
+                  if (dist < bestDist) {
+                    bestDist = dist;
+                    bestUnmatched = inss[ui];
+                  }
+                }
+              }
+              if (bestUnmatched) {
+                return {
+                  side: 'after',
+                  lineNumber: bestUnmatched.newLine,
+                  status: 'projected',
+                  note: 'Proyectado desde versión anterior (L' + oldLineNum + ')'
+                };
+              }
+            }
+            return {
+              side: 'before',
+              lineNumber: oldLineNum,
+              status: 'on_deleted',
+              note: 'Línea eliminada en la nueva versión'
+            };
+          }
+        } else {
+          i++;
+        }
+      }
+      return null;
+    }
+
+    function findHeadingFallback(lines, sectionHeading) {
+      if (!sectionHeading) return null;
+      var target = sectionHeading.trim();
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].trim() === target) return i + 1;
+      }
+      var bestLn = -1;
+      var bestSim = 0;
+      for (var j = 0; j < lines.length; j++) {
+        if (!/^#{1,6}\s+/.test(lines[j])) continue;
+        var sim = DiffEngine.wordDiff(target, lines[j].trim()).similarity;
+        if (sim >= 0.65 && sim > bestSim) {
+          bestSim = sim;
+          bestLn = j + 1;
+        }
+      }
+      return bestLn !== -1 ? bestLn : null;
+    }
+
+    function relocateCommentForFile(comment, file) {
+      if (!comment || comment.scope === 'file' || !comment.lineNumber || !file) {
+        return { side: comment ? comment.side : null, lineNumber: comment ? comment.lineNumber : null, status: 'exact', note: '' };
+      }
+
+      var anchor = comment.anchor || {
+        lineNumber: comment.lineNumber,
+        side: comment.side || 'after',
+        exactText: comment.excerpt || '',
+        contextBefore: '',
+        contextAfter: '',
+        sectionHeading: ''
+      };
+
+      var oldLines = splitLinesRaw(file.oldText);
+      var newLines = splitLinesRaw(file.newText);
+      var oldHeadings = computeSectionHeadings(oldLines);
+      var newHeadings = computeSectionHeadings(newLines);
+
+      // If comment was created on 'before' in the current round and still matches exact at that line in antes/
+      if (anchor.side === 'before' && anchor.lineNumber >= 1 && anchor.lineNumber <= oldLines.length) {
+        var oldExactSame = anchor.exactText.trim()
+          ? oldLines[anchor.lineNumber - 1].trim() === anchor.exactText.trim()
+          : !oldLines[anchor.lineNumber - 1].trim();
+        if (oldExactSame) {
+          return { side: 'before', lineNumber: anchor.lineNumber, status: 'exact', note: '' };
+        }
+      }
+
+      // 1. Search directly in despues/ (newLines)
+      var newHit = findBestLine(newLines, newHeadings, anchor);
+      if (newHit) {
+        if (newHit.level === 'exact') {
+          return {
+            side: 'after',
+            lineNumber: newHit.lineNumber,
+            status: anchor.side === 'after' ? 'exact' : 'relocated',
+            note: anchor.side === 'after' ? '' : 'Reubicado en la nueva versión'
+          };
+        }
+        if (newHit.level === 'relocated') {
+          return {
+            side: 'after',
+            lineNumber: newHit.lineNumber,
+            status: 'relocated',
+            note: 'Movido de L' + anchor.lineNumber + ' a L' + newHit.lineNumber
+          };
+        }
+        return {
+          side: 'after',
+          lineNumber: newHit.lineNumber,
+          status: 'fuzzy',
+          note: 'Texto editado (original L' + anchor.lineNumber + ')'
+        };
+      }
+
+      // 2. Version-rotation projection: find in antes/ (oldLines) and project through file.ops
+      var oldHit = findBestLine(oldLines, oldHeadings, anchor);
+      if (oldHit) {
+        var projected = projectOldLineThroughOps(oldHit.lineNumber, file.ops, anchor, newHeadings);
+        if (projected) return projected;
+        return {
+          side: 'before',
+          lineNumber: oldHit.lineNumber,
+          status: 'on_deleted',
+          note: 'Solo encontrado en versión anterior (L' + oldHit.lineNumber + ')'
+        };
+      }
+
+      // 3. Fallback to nearest sectionHeading in despues/
+      var secLn = findHeadingFallback(newLines, anchor.sectionHeading);
+      if (secLn) {
+        return {
+          side: 'after',
+          lineNumber: secLn,
+          status: 'section_fallback',
+          note: 'Párrafo modificado · anclado a "' + anchor.sectionHeading + '"'
+        };
+      }
+
+      // 4. Outdated (section/text gone)
+      return {
+        side: null,
+        lineNumber: null,
+        status: 'outdated',
+        note: 'Desactualizado (original: L' + anchor.lineNumber + ')'
+      };
+    }
+
+    function relocateCommentsForFile(comments, file) {
+      var map = Object.create(null);
+      var list = comments || [];
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        if (!c.parentId) {
+          map[c.id] = relocateCommentForFile(c, file);
+        }
+      }
+      return map;
+    }
+
+    return {
+      captureAnchor: captureAnchor,
+      relocateCommentForFile: relocateCommentForFile,
+      relocateCommentsForFile: relocateCommentsForFile
+    };
+  })();
+
+  /* ========================================================================
+   * 5c. AUTO-REFRESH CONTROLLER
+   * ======================================================================== */
+  var AutoRefreshController = (function () {
+    var DEFAULT_INTERVAL_SEC = 30;
+    var MIN_INTERVAL_SEC = 5;
+    var MAX_INTERVAL_SEC = 3600;
+    var STORAGE_KEY_ENABLED = 'comparador_autorefresh_enabled';
+    var STORAGE_KEY_SEC = 'comparador_autorefresh_sec';
+
+    function normalizeIntervalSec(raw) {
+      if (raw === null || raw === undefined || String(raw).trim() === '') {
+        return DEFAULT_INTERVAL_SEC;
+      }
+      var num = Number(raw);
+      if (!Number.isFinite(num) || num <= 0) {
+        return DEFAULT_INTERVAL_SEC;
+      }
+      var rounded = Math.round(num);
+      if (rounded < MIN_INTERVAL_SEC) return MIN_INTERVAL_SEC;
+      if (rounded > MAX_INTERVAL_SEC) return MAX_INTERVAL_SEC;
+      return rounded;
+    }
+
+    function loadConfig(storage) {
+      var enabled = true;
+      var intervalSec = DEFAULT_INTERVAL_SEC;
+      if (storage) {
+        try {
+          var rawEnabled = storage.getItem(STORAGE_KEY_ENABLED);
+          if (rawEnabled === 'false') enabled = false;
+          var rawSec = storage.getItem(STORAGE_KEY_SEC);
+          if (rawSec !== null && rawSec !== undefined && rawSec !== '') {
+            intervalSec = normalizeIntervalSec(rawSec);
+          }
+        } catch (e) {}
+      }
+      return { enabled: enabled, intervalSec: intervalSec };
+    }
+
+    function saveConfig(storage, cfg) {
+      if (!storage || !cfg) return;
+      try {
+        storage.setItem(STORAGE_KEY_ENABLED, cfg.enabled ? 'true' : 'false');
+        storage.setItem(STORAGE_KEY_SEC, String(normalizeIntervalSec(cfg.intervalSec)));
+      } catch (e) {}
+    }
+
+    function create(opts) {
+      var o = opts || {};
+      var storage = o.storage || null;
+      var onTick = typeof o.onTick === 'function' ? o.onTick : function () {};
+      var canRunFn = typeof o.canRun === 'function' ? o.canRun : function () { return true; };
+      var onStateChange = typeof o.onStateChange === 'function' ? o.onStateChange : function () {};
+      var setInt = o.setIntervalFn || (typeof setInterval === 'function' ? setInterval : null);
+      var clearInt = o.clearIntervalFn || (typeof clearInterval === 'function' ? clearInterval : null);
+
+      var cfg = loadConfig(storage);
+      var enabled = cfg.enabled;
+      var intervalSec = cfg.intervalSec;
+      var timerId = null;
+      var inFlight = false;
+      var paused = false;
+
+      function getState() {
+        var available = Boolean(setInt && clearInt && canRunFn());
+        return {
+          enabled: enabled,
+          intervalSec: intervalSec,
+          running: timerId !== null,
+          inFlight: inFlight,
+          paused: paused,
+          available: available
+        };
+      }
+
+      function notify() {
+        onStateChange(getState());
+      }
+
+      function clearTimer() {
+        if (timerId !== null) {
+          if (clearInt) clearInt(timerId);
+          timerId = null;
+        }
+      }
+
+      function triggerNow() {
+        if (inFlight || !canRunFn()) {
+          return Promise.resolve(null);
+        }
+        inFlight = true;
+        var p;
+        try {
+          p = Promise.resolve(onTick());
+        } catch (err) {
+          inFlight = false;
+          return Promise.reject(err);
+        }
+        return p.then(
+          function (res) { inFlight = false; return res; },
+          function (err) { inFlight = false; return Promise.reject(err); }
+        );
+      }
+
+      function sync(forceRestart) {
+        var shouldRun = Boolean(enabled && !paused && canRunFn() && setInt);
+        if (!shouldRun) {
+          clearTimer();
+        } else if (forceRestart || timerId === null) {
+          clearTimer();
+          timerId = setInt(function () {
+            triggerNow().catch(function () {});
+          }, intervalSec * 1000);
+        }
+        notify();
+        return getState();
+      }
+
+      function setEnabled(flag) {
+        enabled = Boolean(flag);
+        saveConfig(storage, { enabled: enabled, intervalSec: intervalSec });
+        return sync(false);
+      }
+
+      function setIntervalSec(raw) {
+        var nextSec = normalizeIntervalSec(raw);
+        var changed = nextSec !== intervalSec;
+        intervalSec = nextSec;
+        saveConfig(storage, { enabled: enabled, intervalSec: intervalSec });
+        sync(changed);
+        return intervalSec;
+      }
+
+      function setPaused(flag) {
+        var nextPaused = Boolean(flag);
+        var wasPaused = paused;
+        paused = nextPaused;
+        if (wasPaused && !paused && enabled && canRunFn()) {
+          triggerNow().catch(function () {});
+        }
+        return sync(false);
+      }
+
+      function stop() {
+        clearTimer();
+        notify();
+        return getState();
+      }
+
+      return {
+        getState: getState,
+        setEnabled: setEnabled,
+        setIntervalSec: setIntervalSec,
+        setPaused: setPaused,
+        triggerNow: triggerNow,
+        sync: sync,
+        stop: stop
+      };
+    }
+
+    return {
+      DEFAULT_INTERVAL_SEC: DEFAULT_INTERVAL_SEC,
+      MIN_INTERVAL_SEC: MIN_INTERVAL_SEC,
+      MAX_INTERVAL_SEC: MAX_INTERVAL_SEC,
+      STORAGE_KEY_ENABLED: STORAGE_KEY_ENABLED,
+      STORAGE_KEY_SEC: STORAGE_KEY_SEC,
+      normalizeIntervalSec: normalizeIntervalSec,
+      loadConfig: loadConfig,
+      saveConfig: saveConfig,
+      create: create
+    };
+  })();
+
+  /* ========================================================================
    * EXPOSE API FOR TESTING & INSPECTION
    * ======================================================================== */
   root.__COMPARADOR_API__ = {
@@ -3882,6 +4667,8 @@
     FolderLoader: FolderLoader,
     FeedbackManager: FeedbackManager,
     SnapshotExporter: SnapshotExporter,
+    CommentRelocator: CommentRelocator,
+    AutoRefreshController: AutoRefreshController,
     getInitialShellHtml: function () { return INITIAL_SHELL_HTML; }
   };
 
@@ -3915,16 +4702,67 @@
       filterStatus: 'changed',
       searchQuery: '',
       onlyMyComments: false,
+      onlyPendingComments: false,
       expandedHunks: new Set(),
       expandedThreads: new Set(),
       openComposer: null, // { scope, side, lineNumber, blockIndex, excerpt }
       editingCommentId: null,
+      replyingToId: null,
       reportMeta: null,
       isSnapshotMode: false,
       manualBeforeMap: null,
       manualAfterMap: null,
+      manualBeforeLabel: 'antes',
+      manualAfterLabel: 'despues',
+      manualFeedbackEntries: [],
       activeChangeIndex: -1
     };
+
+    function syncAutoRefreshUI(st) {
+      var ctrlEl = $('auto-refresh-control');
+      var chkEl = $('chk-auto-refresh');
+      var secEl = $('input-auto-refresh-sec');
+      if (!ctrlEl || !chkEl || !secEl || !st) return;
+
+      if (appState.isSnapshotMode) {
+        ctrlEl.classList.add('hidden');
+        return;
+      }
+      ctrlEl.classList.remove('hidden');
+
+      chkEl.checked = Boolean(st.enabled);
+      if (document.activeElement !== secEl) {
+        secEl.value = String(st.intervalSec);
+      }
+
+      var hasDir = Boolean(appState.rootDirHandle);
+      ctrlEl.classList.toggle('is-unavailable', !hasDir);
+      ctrlEl.classList.toggle('is-active', Boolean(st.running && hasDir));
+      chkEl.disabled = !hasDir;
+      secEl.disabled = !hasDir;
+
+      if (!hasDir) {
+        ctrlEl.title = 'Requiere abrir la carpeta con acceso directo (Edge/Chrome) para refrescar automáticamente desde feedback/.';
+      } else if (st.paused && st.enabled) {
+        ctrlEl.title = 'Refresco automático en pausa (pestaña en segundo plano) · cada ' + st.intervalSec + ' s';
+      } else if (st.running) {
+        ctrlEl.title = 'Refresco automático activo cada ' + st.intervalSec + ' s';
+      } else {
+        ctrlEl.title = 'Refresco automático desactivado (intervalo configurado: ' + st.intervalSec + ' s)';
+      }
+    }
+
+    var autoRefreshCtrl = AutoRefreshController.create({
+      storage: safeStorage,
+      canRun: function () {
+        var ws = $('workspace-view');
+        return Boolean(appState.rootDirHandle && !appState.isSnapshotMode && ws && !ws.classList.contains('hidden'));
+      },
+      onTick: function () {
+        return refreshFeedbackFromDisk({ isAuto: true, silentIfNoChanges: true });
+      },
+      onStateChange: syncAutoRefreshUI
+    });
 
     // Theme handling
     var savedTheme = safeStorage ? safeStorage.getItem('comparador_theme') : null;
@@ -3981,7 +4819,11 @@
     function syncDirtyUI() {
       var ind = $('dirty-indicator');
       var badge = $('total-comments-badge');
-      badge.textContent = String(feedbackMgr.getComments().length);
+      var rootList = feedbackMgr.getComments({ onlyRoot: true });
+      var openList = feedbackMgr.getComments({ onlyRoot: true, resolution: 'open' });
+      badge.textContent = openList.length === rootList.length
+        ? String(rootList.length)
+        : (openList.length + '/' + rootList.length);
 
       if (!appState.comparison) {
         ind.classList.add('hidden');
@@ -4077,6 +4919,7 @@
       $('btn-reload-feedback').classList.toggle('hidden', !appState.rootDirHandle);
 
       recomputeAndRender(false);
+      autoRefreshCtrl.sync(true);
       return true;
     }
 
@@ -4162,9 +5005,9 @@
         if (appState.filterStatus === 'modified') return f.status === 'modified';
         if (appState.filterStatus === 'added') return f.status === 'added';
         if (appState.filterStatus === 'deleted') return f.status === 'deleted';
-        if (appState.filterStatus === 'has_comments') return feedbackMgr.getComments({ file: f.path }).length > 0;
+        if (appState.filterStatus === 'has_comments') return feedbackMgr.getComments({ file: f.path, onlyRoot: true }).length > 0;
         if (appState.filterStatus === 'has_blockers') {
-          return feedbackMgr.getComments({ file: f.path }).some(function (c) { return c.category === 'blocker'; });
+          return feedbackMgr.getComments({ file: f.path, onlyRoot: true, resolution: 'open' }).some(function (c) { return c.category === 'blocker'; });
         }
         return true;
       });
@@ -4249,13 +5092,15 @@
           sDel.textContent = '-' + file.deletions;
           metrics.appendChild(sDel);
         }
-        var fileCommentsForBadge = feedbackMgr.getComments({ file: file.path });
+        var fileCommentsForBadge = feedbackMgr.getComments({ file: file.path, onlyRoot: true });
         var cCount = fileCommentsForBadge.length;
         if (cCount > 0) {
-          var hasBlocker = fileCommentsForBadge.some(function (c) { return c.category === 'blocker'; });
+          var openFileComments = fileCommentsForBadge.filter(function (c) { return !feedbackMgr.isCommentResolved(c.id); });
+          var hasBlocker = openFileComments.some(function (c) { return c.category === 'blocker'; });
+          var allRes = openFileComments.length === 0;
           var cBadge = document.createElement('span');
           cBadge.className = 'comment-count-badge' + (hasBlocker ? ' has-blocker' : '');
-          cBadge.textContent = (hasBlocker ? '🔴 ' : '💬 ') + cCount;
+          cBadge.textContent = allRes ? ('✓ ' + cCount) : ((hasBlocker ? '🔴 ' : '💬 ') + openFileComments.length);
           metrics.appendChild(cBadge);
         }
 
@@ -4285,10 +5130,12 @@
       }).join('');
     }
 
-    function renderCommentCard(comment) {
+    function renderCommentCard(comment, relocInfo) {
       var catInfo = FeedbackManager.CATEGORIES[comment.category] || FeedbackManager.CATEGORIES.suggestion;
+      var resInfo = feedbackMgr.getCommentResolution(comment.id);
+      var isResolved = resInfo.status === 'resolved';
       var card = document.createElement('div');
-      card.className = 'comment-card';
+      card.className = 'comment-card' + (isResolved ? ' is-resolved' : '');
 
       var head = document.createElement('div');
       head.className = 'comment-head';
@@ -4310,9 +5157,49 @@
       meta.appendChild(authStrong);
       meta.appendChild(dateSpan);
 
+      if (isResolved) {
+        var resBadge = document.createElement('span');
+        resBadge.className = 'resolved-badge';
+        resBadge.textContent = '✓ Resuelto' + (resInfo.by ? ' (' + resInfo.by + ')' : '');
+        meta.appendChild(resBadge);
+      }
+
+      if (relocInfo && relocInfo.status && relocInfo.status !== 'exact' && relocInfo.note) {
+        var relBadge = document.createElement('span');
+        relBadge.className = 'relocation-badge';
+        relBadge.textContent = (relocInfo.status === 'outdated' ? '⚠ ' : '↻ ') + relocInfo.note;
+        meta.appendChild(relBadge);
+      }
+
       var actions = document.createElement('div');
       actions.style.display = 'flex';
       actions.style.gap = '4px';
+      actions.style.flexWrap = 'wrap';
+
+      var resolveBtn = document.createElement('button');
+      resolveBtn.type = 'button';
+      resolveBtn.className = 'btn btn-sm';
+      resolveBtn.textContent = isResolved ? '↺ Reabrir' : '✓ Resolver';
+      resolveBtn.addEventListener('click', function () {
+        ensureAuthorName(function () {
+          feedbackMgr.setCommentResolution(comment.id, isResolved ? 'open' : 'resolved');
+          renderSidebar();
+          renderActiveFilePreservingScroll();
+          renderDrawerComments();
+          syncDirtyUI();
+        });
+      });
+
+      var replyBtn = document.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'btn btn-sm';
+      replyBtn.textContent = '↩ Responder';
+      replyBtn.addEventListener('click', function () {
+        ensureAuthorName(function () {
+          appState.replyingToId = appState.replyingToId === comment.id ? null : comment.id;
+          renderActiveFilePreservingScroll();
+        });
+      });
 
       var editBtn = document.createElement('button');
       editBtn.type = 'button';
@@ -4320,7 +5207,7 @@
       editBtn.textContent = 'Editar';
       editBtn.addEventListener('click', function () {
         appState.editingCommentId = comment.id;
-        renderActiveFile();
+        renderActiveFilePreservingScroll();
       });
 
       var delBtn = document.createElement('button');
@@ -4330,16 +5217,26 @@
       delBtn.addEventListener('click', function () {
         feedbackMgr.deleteComment(comment.id);
         renderSidebar();
-        renderActiveFile();
+        renderActiveFilePreservingScroll();
         renderDrawerComments();
         syncDirtyUI();
       });
 
+      actions.appendChild(resolveBtn);
+      actions.appendChild(replyBtn);
       actions.appendChild(editBtn);
       actions.appendChild(delBtn);
       head.appendChild(meta);
       head.appendChild(actions);
       card.appendChild(head);
+
+      if (relocInfo && relocInfo.status !== 'exact' && comment.excerpt) {
+        var quoteEl = document.createElement('div');
+        quoteEl.className = 'comment-quote';
+        quoteEl.title = comment.excerpt;
+        quoteEl.textContent = 'Original: "' + comment.excerpt + '"';
+        card.appendChild(quoteEl);
+      }
 
       if (appState.editingCommentId === comment.id) {
         var edWrap = document.createElement('div');
@@ -4360,7 +5257,7 @@
         cancelBtn.textContent = 'Cancelar';
         cancelBtn.addEventListener('click', function () {
           appState.editingCommentId = null;
-          renderActiveFile();
+          renderActiveFilePreservingScroll();
         });
 
         var saveBtn = document.createElement('button');
@@ -4371,7 +5268,7 @@
           if (!ta.value.trim()) return;
           feedbackMgr.updateComment(comment.id, { text: ta.value.trim(), category: sel.value });
           appState.editingCommentId = null;
-          renderActiveFile();
+          renderActiveFilePreservingScroll();
           renderDrawerComments();
           syncDirtyUI();
         });
@@ -4388,6 +5285,73 @@
         body.className = 'comment-body';
         body.textContent = comment.text;
         card.appendChild(body);
+      }
+
+      // Nested replies
+      var replies = feedbackMgr.getReplies(comment.id);
+      if (replies.length > 0 || appState.replyingToId === comment.id) {
+        var repWrap = document.createElement('div');
+        repWrap.className = 'comment-replies';
+        replies.forEach(function (rp) {
+          var rc = document.createElement('div');
+          rc.className = 'reply-card';
+          rc.innerHTML =
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:2px;">' +
+              '<span><strong>' + MarkdownVisualDiff.escapeHtml(rp.author) + '</strong> <span style="font-size:11px;color:var(--text-subtle);">respondió</span></span>' +
+              '<button type="button" class="btn btn-sm" style="padding:1px 6px;font-size:11px;">Eliminar</button>' +
+            '</div>' +
+            '<div style="white-space:pre-wrap;">' + MarkdownVisualDiff.escapeHtml(rp.text) + '</div>';
+          rc.querySelector('button').addEventListener('click', function () {
+            feedbackMgr.deleteComment(rp.id);
+            renderActiveFilePreservingScroll();
+            renderDrawerComments();
+            syncDirtyUI();
+          });
+          repWrap.appendChild(rc);
+        });
+
+        if (appState.replyingToId === comment.id) {
+          var rBox = document.createElement('div');
+          rBox.className = 'comment-composer';
+          var rTa = document.createElement('textarea');
+          rTa.style.minHeight = '48px';
+          rTa.placeholder = 'Responder a ' + comment.author + ' (ej: "En la próxima edición aplicaremos...")';
+          var rBar = document.createElement('div');
+          rBar.style.display = 'flex';
+          rBar.style.justifyContent = 'flex-end';
+          rBar.style.gap = '6px';
+          var rCancel = document.createElement('button');
+          rCancel.type = 'button';
+          rCancel.className = 'btn btn-sm';
+          rCancel.textContent = 'Cancelar';
+          rCancel.addEventListener('click', function () {
+            appState.replyingToId = null;
+            renderActiveFilePreservingScroll();
+          });
+          var rSend = document.createElement('button');
+          rSend.type = 'button';
+          rSend.className = 'btn btn-sm btn-primary';
+          rSend.textContent = 'Enviar respuesta';
+          rSend.addEventListener('click', function () {
+            var txt = rTa.value.trim();
+            if (!txt) return;
+            ensureAuthorName(function (authorName) {
+              feedbackMgr.addReply(comment.id, { author: authorName, text: txt });
+              appState.replyingToId = null;
+              renderActiveFilePreservingScroll();
+              renderDrawerComments();
+              syncDirtyUI();
+            });
+          });
+          rBar.appendChild(rCancel);
+          rBar.appendChild(rSend);
+          rBox.appendChild(rTa);
+          rBox.appendChild(rBar);
+          repWrap.appendChild(rBox);
+          setTimeout(function () { rTa.focus(); }, 20);
+        }
+
+        card.appendChild(repWrap);
       }
 
       return card;
@@ -4441,6 +5405,10 @@
         var text = ta.value.trim();
         if (!text) return;
         ensureAuthorName(function (authorName) {
+          var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+          var anchor = (activeF && target.lineNumber)
+            ? CommentRelocator.captureAnchor(activeF, target.side, target.lineNumber)
+            : null;
           feedbackMgr.addComment({
             file: appState.activePath,
             scope: target.scope,
@@ -4448,6 +5416,7 @@
             lineNumber: target.lineNumber,
             blockIndex: target.blockIndex,
             excerpt: target.excerpt,
+            anchor: anchor,
             category: sel.value,
             author: authorName,
             text: text
@@ -4497,12 +5466,18 @@
     function makeBubbleButton(comments, threadKey, onToggle) {
       var btn = document.createElement('button');
       btn.type = 'button';
-      var hasBlocker = comments.some(function (c) { return c.category === 'blocker'; });
+      var openC = comments.filter(function (c) { return !feedbackMgr.isCommentResolved(c.id); });
+      var allResolved = comments.length > 0 && openC.length === 0;
+      var hasBlocker = openC.some(function (c) { return c.category === 'blocker'; });
       var isOpen = appState.expandedThreads.has(threadKey);
-      btn.className = 'comment-bubble-btn' + (hasBlocker ? ' has-blocker' : '') + (isOpen ? ' is-open' : '');
-      btn.textContent = comments.length > 1 ? ('💬 ' + comments.length) : (hasBlocker ? '💬!' : '💬');
+      btn.className = 'comment-bubble-btn' +
+        (allResolved ? ' all-resolved' : (hasBlocker ? ' has-blocker' : '')) +
+        (isOpen ? ' is-open' : '');
+      btn.textContent = allResolved
+        ? ('✓💬' + (comments.length > 1 ? ' ' + comments.length : ''))
+        : (comments.length > 1 ? ('💬 ' + comments.length) : (hasBlocker ? '💬!' : '💬'));
       var first = comments[0];
-      btn.title = comments.length + ' comentario(s) — ' + first.author + ': ' + first.text.slice(0, 80) + ' (clic para abrir/ocultar)';
+      btn.title = comments.length + ' hilo(s) — ' + first.author + ': ' + first.text.slice(0, 80) + (allResolved ? ' [Resuelto]' : '') + ' (clic para abrir/ocultar)';
       btn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         onToggle(threadKey);
@@ -4510,7 +5485,7 @@
       return btn;
     }
 
-    function renderThreadBox(comments, composerTarget, threadKey, replyTarget) {
+    function renderThreadBox(comments, composerTarget, threadKey, replyTarget, relocMap) {
       var wrap = document.createElement('div');
       wrap.className = 'comment-thread';
       if (threadKey) wrap.setAttribute('data-thread-key', threadKey);
@@ -4519,7 +5494,7 @@
         var hdr = document.createElement('div');
         hdr.className = 'thread-header';
         var label = document.createElement('span');
-        label.textContent = '💬 ' + comments.length + (comments.length === 1 ? ' comentario' : ' comentarios');
+        label.textContent = '💬 ' + comments.length + (comments.length === 1 ? ' hilo' : ' hilos');
         var hdrBtns = document.createElement('div');
         hdrBtns.style.display = 'flex';
         hdrBtns.style.gap = '6px';
@@ -4528,7 +5503,7 @@
           var repBtn = document.createElement('button');
           repBtn.type = 'button';
           repBtn.className = 'btn btn-sm';
-          repBtn.textContent = '+ Responder';
+          repBtn.textContent = '+ Nuevo comentario aquí';
           repBtn.addEventListener('click', function () {
             openComposerFor(replyTarget);
           });
@@ -4551,7 +5526,9 @@
       }
 
       for (var i = 0; i < comments.length; i++) {
-        wrap.appendChild(renderCommentCard(comments[i]));
+        var cm = comments[i];
+        var rInfo = relocMap ? relocMap[cm.id] : null;
+        wrap.appendChild(renderCommentCard(cm, rInfo));
       }
       if (composerTarget) {
         wrap.appendChild(renderCommentComposer(composerTarget));
@@ -4621,7 +5598,38 @@
       }
 
       scroll.innerHTML = '';
-      var fileComments = feedbackMgr.getComments({ file: file.path });
+      var rootFileComments = feedbackMgr.getComments({ file: file.path, onlyRoot: true });
+      var relocMap = CommentRelocator.relocateCommentsForFile(rootFileComments, file);
+
+      // Build relocated view of comments (effective side & lineNumber for this round)
+      var fileComments = rootFileComments.map(function (c) {
+        var r = relocMap[c.id];
+        if (!r || c.scope === 'file') return c;
+        return Object.assign({}, c, {
+          side: r.side,
+          lineNumber: r.lineNumber,
+          _relocStatus: r.status
+        });
+      });
+
+      // Outdated comments (level 5: original text & section disappeared)
+      var outdatedComments = fileComments.filter(function (c) { return c._relocStatus === 'outdated'; });
+      if (outdatedComments.length > 0) {
+        var outKey = 'outdated:' + file.path;
+        var outWrap = document.createElement('div');
+        outWrap.className = 'file-comments-section';
+        if (appState.expandedThreads.has(outKey)) {
+          outWrap.appendChild(renderThreadBox(outdatedComments, null, outKey, null, relocMap));
+        } else {
+          var obar = document.createElement('div');
+          obar.className = 'outdated-comments-bar';
+          obar.setAttribute('data-thread-key', outKey);
+          obar.innerHTML = '<span>⚠ ' + outdatedComments.length + ' comentario(s) desactualizado(s) de rondas anteriores</span><span>Ver ▾</span>';
+          obar.addEventListener('click', function () { toggleThread(outKey); });
+          outWrap.appendChild(obar);
+        }
+        scroll.appendChild(outWrap);
+      }
 
       // File-level comments at top (collapsed bar by default, expandable on click)
       var topComments = fileComments.filter(function (c) { return c.scope === 'file'; });
@@ -4632,7 +5640,7 @@
         var fcWrap = document.createElement('div');
         fcWrap.className = 'file-comments-section';
         if (appState.expandedThreads.has(fileThreadKey) || topComposer) {
-          fcWrap.appendChild(renderThreadBox(topComments, topComposer ? appState.openComposer : null, fileThreadKey, fileTarget));
+          fcWrap.appendChild(renderThreadBox(topComments, topComposer ? appState.openComposer : null, fileThreadKey, fileTarget, relocMap));
         } else {
           var bar = document.createElement('div');
           bar.className = 'file-comments-bar';
@@ -4654,11 +5662,11 @@
       var effectiveMode = file.isMarkdown ? appState.viewMode : (appState.viewMode === 'visual' ? 'split' : appState.viewMode);
 
       if (effectiveMode === 'visual') {
-        renderVisualMarkdownView(scroll, file, fileComments);
+        renderVisualMarkdownView(scroll, file, fileComments, relocMap);
       } else if (effectiveMode === 'split') {
-        renderSplitDiffView(scroll, file, fileComments);
+        renderSplitDiffView(scroll, file, fileComments, relocMap);
       } else {
-        renderUnifiedDiffView(scroll, file, fileComments);
+        renderUnifiedDiffView(scroll, file, fileComments, relocMap);
       }
     }
 
@@ -4666,13 +5674,11 @@
       var byBlk = Object.create(null);
       for (var bi = 0; bi < blocks.length; bi++) byBlk[blocks[bi].blockIndex] = [];
 
-      var nonFile = fileComments.filter(function (c) { return c.scope !== 'file'; });
+      var nonFile = fileComments.filter(function (c) { return c.scope !== 'file' && c._relocStatus !== 'outdated'; });
       for (var i = 0; i < nonFile.length; i++) {
         var c = nonFile[i];
         var matchedIdx = -1;
-        if (c.scope === 'block' && c.blockIndex != null && byBlk[c.blockIndex]) {
-          matchedIdx = c.blockIndex;
-        } else if (c.lineNumber) {
+        if (c.lineNumber) {
           for (var j = 0; j < blocks.length; j++) {
             var b = blocks[j];
             if (b.status === 'deleted' && c.side === 'after') continue;
@@ -4693,6 +5699,8 @@
             }
             matchedIdx = best;
           }
+        } else if (c.scope === 'block' && c.blockIndex != null && byBlk[c.blockIndex]) {
+          matchedIdx = c.blockIndex;
         }
         if (matchedIdx !== -1 && byBlk[matchedIdx]) {
           byBlk[matchedIdx].push(c);
@@ -4701,7 +5709,7 @@
       return byBlk;
     }
 
-    function renderVisualMarkdownView(container, file, fileComments) {
+    function renderVisualMarkdownView(container, file, fileComments, relocMap) {
       var blocks = MarkdownVisualDiff.diffMarkdownBlocks(file.oldText, file.newText);
       var box = document.createElement('div');
       box.className = 'md-visual-container md-rendered';
@@ -4772,7 +5780,7 @@
         var isExpanded = appState.expandedThreads.has(threadKey);
 
         if ((blkComments.length > 0 && isExpanded) || isComp) {
-          wrap.appendChild(renderThreadBox(blkComments, isComp ? appState.openComposer : null, threadKey, blkTarget));
+          wrap.appendChild(renderThreadBox(blkComments, isComp ? appState.openComposer : null, threadKey, blkTarget, relocMap));
         }
 
         box.appendChild(wrap);
@@ -4830,7 +5838,7 @@
       return res;
     }
 
-    function renderUnifiedDiffView(container, file, fileComments) {
+    function renderUnifiedDiffView(container, file, fileComments, relocMap) {
       var box = document.createElement('div');
       box.className = 'diff-box';
       var table = document.createElement('table');
@@ -4913,7 +5921,7 @@
           var ctd = document.createElement('td');
           ctd.colSpan = 5;
           ctd.style.padding = '4px 8px';
-          ctd.appendChild(renderThreadBox(lineComments, isComp ? appState.openComposer : null, threadKey, lineTarget));
+          ctd.appendChild(renderThreadBox(lineComments, isComp ? appState.openComposer : null, threadKey, lineTarget, relocMap));
           ctr.appendChild(ctd);
           tbody.appendChild(ctr);
         }
@@ -4951,7 +5959,7 @@
       container.appendChild(box);
     }
 
-    function renderSplitDiffView(container, file, fileComments) {
+    function renderSplitDiffView(container, file, fileComments, relocMap) {
       var box = document.createElement('div');
       box.className = 'diff-box';
       var table = document.createElement('table');
@@ -5061,7 +6069,7 @@
           var ctd = document.createElement('td');
           ctd.colSpan = 6;
           ctd.style.padding = '4px 8px';
-          ctd.appendChild(renderThreadBox(mergedC, (compLeft || compRight) ? appState.openComposer : null, activeKey, replyTgt));
+          ctd.appendChild(renderThreadBox(mergedC, (compLeft || compRight) ? appState.openComposer : null, activeKey, replyTgt, relocMap));
           ctr.appendChild(ctd);
           tbody.appendChild(ctr);
         }
@@ -5115,17 +6123,24 @@
 
       var myBtn = $('btn-filter-my-comments');
       var me = feedbackMgr.getAuthor();
-      var myCount = me ? feedbackMgr.getComments().filter(function (c) {
+      var myCount = me ? feedbackMgr.getComments({ onlyRoot: true }).filter(function (c) {
         return FolderLoader.stripAccents(c.author) === FolderLoader.stripAccents(me);
       }).length : 0;
       myBtn.textContent = '👤 Mis comentarios' + (me ? ' (' + myCount + ')' : '');
       myBtn.classList.toggle('btn-chip-active', appState.onlyMyComments);
       authorSel.disabled = appState.onlyMyComments;
 
+      var pendBtn = $('btn-filter-pending-comments');
+      var openCount = feedbackMgr.getComments({ onlyRoot: true, resolution: 'open' }).length;
+      pendBtn.textContent = '⏳ Solo pendientes (' + openCount + ')';
+      pendBtn.classList.toggle('btn-chip-active', appState.onlyPendingComments);
+
       var catFilter = $('filter-comment-category').value || 'all';
       var list = feedbackMgr.getComments({
+        onlyRoot: true,
         author: appState.onlyMyComments ? 'all' : authorSel.value,
-        category: catFilter
+        category: catFilter,
+        resolution: appState.onlyPendingComments ? 'open' : 'all'
       });
       if (appState.onlyMyComments && me) {
         list = list.filter(function (c) {
@@ -5142,47 +6157,57 @@
 
       list.forEach(function (c) {
         var catInfo = FeedbackManager.CATEGORIES[c.category] || FeedbackManager.CATEGORIES.suggestion;
+        var isRes = feedbackMgr.isCommentResolved(c.id);
+        var replyCount = feedbackMgr.getReplies(c.id).length;
+        var targetF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === c.file; });
+        var reloc = targetF ? CommentRelocator.relocateCommentForFile(c, targetF) : null;
+        var effLine = (reloc && reloc.lineNumber) ? reloc.lineNumber : c.lineNumber;
+        var effSide = (reloc && reloc.side) ? reloc.side : c.side;
+
         var item = document.createElement('div');
         item.className = 'drawer-item';
         item.innerHTML =
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
-            '<span class="cat-badge ' + catInfo.cls + '">' + catInfo.label + '</span>' +
-            '<span style="font-size:11px;color:var(--text-subtle);">' + MarkdownVisualDiff.escapeHtml(c.author) + '</span>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +
+            '<span style="display:inline-flex;gap:4px;align-items:center;">' +
+              '<span class="cat-badge ' + catInfo.cls + '">' + catInfo.label + '</span>' +
+              (isRes ? '<span class="resolved-badge">✓ Resuelto</span>' : '') +
+              (reloc && reloc.status === 'outdated' ? '<span class="relocation-badge">⚠ Desact.</span>' : '') +
+            '</span>' +
+            '<span style="font-size:11px;color:var(--text-subtle);">' + MarkdownVisualDiff.escapeHtml(c.author) + (replyCount ? ' · ' + replyCount + ' resp.' : '') + '</span>' +
           '</div>' +
           '<div style="font-family:var(--font-mono);font-size:12px;font-weight:600;margin-top:4px;">' +
-            MarkdownVisualDiff.escapeHtml(c.file) + (c.lineNumber ? ' : L' + c.lineNumber : '') +
+            MarkdownVisualDiff.escapeHtml(c.file) + (effLine ? ' : L' + effLine : '') +
           '</div>' +
           (c.excerpt ? '<div class="drawer-excerpt">' + MarkdownVisualDiff.escapeHtml(c.excerpt) + '</div>' : '') +
           '<div style="font-size:13px;margin-top:4px;">' + MarkdownVisualDiff.escapeHtml(c.text) + '</div>';
 
         item.addEventListener('click', function () {
           appState.activePath = c.file;
-          var tKey = threadKeyForTarget(c.file, c);
+          var effComment = Object.assign({}, c, { side: effSide, lineNumber: effLine });
+          var tKey = (reloc && reloc.status === 'outdated') ? ('outdated:' + c.file) : threadKeyForTarget(c.file, effComment);
           appState.expandedThreads.add(tKey);
-          if (c.lineNumber) {
-            appState.expandedThreads.add('line:' + c.file + ':' + (c.side || 'after') + ':' + c.lineNumber);
+          if (effLine) {
+            appState.expandedThreads.add('line:' + c.file + ':' + (effSide || 'after') + ':' + effLine);
           }
-          var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === c.file; });
-          if (activeF) {
-            // Ensure any collapsed hunk containing this comment is expanded
+          if (targetF) {
             if (!appState.fullContext) {
-              activeF.hunks.forEach(function (h) {
-                if (h.type === 'collapsed' && h.ops.some(function (o) { return commentsForUnifiedOp([c], o).length > 0; })) {
+              targetF.hunks.forEach(function (h) {
+                if (h.type === 'collapsed' && h.ops.some(function (o) { return commentsForUnifiedOp([effComment], o).length > 0; })) {
                   appState.expandedHunks.add(c.file + ':' + h.id);
                 }
               });
-              activeF.splitHunks.forEach(function (h) {
+              targetF.splitHunks.forEach(function (h) {
                 if (h.type === 'collapsed' && h.rows.some(function (r) {
-                  return (r.left && commentsForLine([c], 'before', r.left.oldLine).length > 0) ||
-                         (r.right && commentsForLine([c], 'after', r.right.newLine).length > 0);
+                  return (r.left && commentsForLine([effComment], 'before', r.left.oldLine).length > 0) ||
+                         (r.right && commentsForLine([effComment], 'after', r.right.newLine).length > 0);
                 })) {
                   appState.expandedHunks.add(c.file + ':' + h.id);
                 }
               });
             }
-            if (activeF.isMarkdown) {
-              var blks = MarkdownVisualDiff.diffMarkdownBlocks(activeF.oldText, activeF.newText);
-              var mapped = mapCommentsToBlocks(blks, [c]);
+            if (targetF.isMarkdown) {
+              var blks = MarkdownVisualDiff.diffMarkdownBlocks(targetF.oldText, targetF.newText);
+              var mapped = mapCommentsToBlocks(blks, [Object.assign({}, effComment, { _relocStatus: reloc ? reloc.status : 'exact' })]);
               Object.keys(mapped).forEach(function (bIdx) {
                 if (mapped[bIdx].length > 0) appState.expandedThreads.add('blk:' + c.file + ':' + bIdx);
               });
@@ -5207,8 +6232,21 @@
       });
     }
 
+    function formatFeedbackChangeSummary(res) {
+      var parts = [];
+      if (res.addedComments > 0) parts.push('+' + res.addedComments + ' nuevos');
+      if (res.updatedComments > 0) parts.push(res.updatedComments + ' editados');
+      if (res.updatedResolutions > 0) parts.push(res.updatedResolutions + ' resoluciones');
+      if (res.removedComments > 0) parts.push(res.removedComments + ' eliminados');
+      if (res.updatedReviews > 0) parts.push(res.updatedReviews + ' revisados');
+      return parts.join(', ');
+    }
+
     async function refreshFeedbackFromDisk(opts) {
       var o = opts || {};
+      if (o.isAuto && (!appState.rootDirHandle || appState.isSnapshotMode)) {
+        return;
+      }
       if (appState.rootDirHandle) {
         try {
           var jsonEntries = await FolderLoader.readFeedbackFromDirectoryHandle(appState.rootDirHandle);
@@ -5216,17 +6254,33 @@
             return { filename: it.filename, data: it.rawText };
           });
           var res = feedbackMgr.importFeedbackPayloads(payloads);
+          if (o.isAuto) {
+            if (!res.hasChanges) return;
+            renderSidebar();
+            renderDrawerComments();
+            syncDirtyUI();
+            var hasOpenEditor = Boolean(appState.openComposer || appState.editingCommentId || appState.replyingToId);
+            if (!hasOpenEditor) {
+              renderActiveFilePreservingScroll();
+            }
+            showToast('🔄 Auto-refresco: ' + formatFeedbackChangeSummary(res) +
+              (hasOpenEditor ? ' (el documento se actualizará al cerrar el editor)' : '') + '.');
+            return;
+          }
+
           renderSidebar();
           renderActiveFilePreservingScroll();
           renderDrawerComments();
           syncDirtyUI();
-          if (res.addedComments > 0 || res.updatedComments > 0) {
-            showToast('🔄 Feedback actualizado: +' + res.addedComments + ' nuevos, ' + res.updatedComments + ' actualizados.');
+          if (res.hasChanges) {
+            showToast('🔄 Feedback actualizado: ' + formatFeedbackChangeSummary(res) + '.');
           } else if (!o.silentIfNoChanges) {
             showToast('✓ Sin novedades en feedback/ (' + res.importedFiles + ' ficheros revisados).');
           }
         } catch (e) {
-          showToast('No se pudo refrescar feedback/: ' + e.message);
+          if (!o.isAuto) {
+            showToast('No se pudo refrescar feedback/: ' + e.message);
+          }
         }
         return;
       }
@@ -5321,37 +6375,132 @@
       loadBundleEntries(entries, null);
     });
 
-    // Manual 2-folder fallback
-    $('drop-before-only').addEventListener('click', function () { $('input-before-dir').click(); });
-    $('drop-after-only').addEventListener('click', function () { $('input-after-dir').click(); });
-    $('input-before-dir').addEventListener('change', async function (e) {
-      var entries = await FolderLoader.readFromFileList(e.target.files, true);
-      appState.manualBeforeMap = Object.create(null);
-      entries.forEach(function (it) { if (FolderLoader.isSupportedTextFile(it.relativePath)) appState.manualBeforeMap[it.relativePath] = it.text; });
-      $('drop-before-only').classList.add('loaded');
-      $('before-only-status').textContent = Object.keys(appState.manualBeforeMap).length + ' archivos cargados';
+    // Manual 2-folder / Ronda-2 loader
+    function applyManualSelection(role, folderName, entries) {
+      if (role === 'before') {
+        var bMap = Object.create(null);
+        entries.forEach(function (it) { if (FolderLoader.isSupportedTextFile(it.relativePath)) bMap[it.relativePath] = it.text; });
+        appState.manualBeforeMap = bMap;
+        appState.manualBeforeLabel = folderName || 'antes';
+        $('drop-before-only').classList.add('loaded');
+        $('before-only-status').textContent = (folderName ? folderName + ': ' : '') + Object.keys(bMap).length + ' archivos';
+      } else if (role === 'after') {
+        var aMap = Object.create(null);
+        entries.forEach(function (it) { if (FolderLoader.isSupportedTextFile(it.relativePath)) aMap[it.relativePath] = it.text; });
+        appState.manualAfterMap = aMap;
+        appState.manualAfterLabel = folderName || 'despues';
+        $('drop-after-only').classList.add('loaded');
+        $('after-only-status').textContent = (folderName ? folderName + ': ' : '') + Object.keys(aMap).length + ' archivos';
+      } else if (role === 'feedback') {
+        var fbList = [];
+        entries.forEach(function (it) { if (/\.json$/i.test(it.relativePath)) fbList.push({ filename: it.relativePath, rawText: it.text }); });
+        appState.manualFeedbackEntries = fbList;
+        $('drop-feedback-only').classList.add('loaded');
+        $('feedback-only-status').textContent = (folderName ? folderName + ': ' : '') + fbList.length + ' JSON cargados';
+      }
       $('btn-start-manual-diff').disabled = !(appState.manualBeforeMap && appState.manualAfterMap);
-    });
-    $('input-after-dir').addEventListener('change', async function (e) {
-      var entries = await FolderLoader.readFromFileList(e.target.files, true);
-      appState.manualAfterMap = Object.create(null);
-      entries.forEach(function (it) { if (FolderLoader.isSupportedTextFile(it.relativePath)) appState.manualAfterMap[it.relativePath] = it.text; });
-      $('drop-after-only').classList.add('loaded');
-      $('after-only-status').textContent = Object.keys(appState.manualAfterMap).length + ' archivos cargados';
-      $('btn-start-manual-diff').disabled = !(appState.manualBeforeMap && appState.manualAfterMap);
-    });
+    }
+
+    async function readSingleDropFolder(dataTransfer) {
+      var items = dataTransfer.items;
+      if (items && items.length > 0 && typeof items[0].webkitGetAsEntry === 'function') {
+        var firstEntry = items[0].webkitGetAsEntry();
+        if (firstEntry && firstEntry.isDirectory) {
+          var folderName = firstEntry.name;
+          var rawEntries = await FolderLoader.readFromWebkitEntry(firstEntry, '');
+          var prefix = folderName + '/';
+          var stripped = rawEntries.map(function (it) {
+            var rel = it.relativePath.indexOf(prefix) === 0 ? it.relativePath.slice(prefix.length) : it.relativePath;
+            return { relativePath: rel, text: it.text };
+          });
+          return { folderName: folderName, entries: stripped };
+        }
+      }
+      var files = dataTransfer.files;
+      if (files && files.length > 0) {
+        var rel0 = FolderLoader.normalizePath(files[0].webkitRelativePath || '');
+        var rootLbl = rel0.indexOf('/') !== -1 ? rel0.split('/')[0] : '';
+        var listEntries = await FolderLoader.readFromFileList(files, Boolean(rootLbl));
+        return { folderName: rootLbl, entries: listEntries };
+      }
+      return { folderName: '', entries: [] };
+    }
+
+    function wireManualDropzone(dropId, inputId, role) {
+      var dz = $(dropId);
+      var inp = $(inputId);
+      if (!dz || !inp) return;
+      dz.addEventListener('click', function () {
+        inp.value = '';
+        inp.click();
+      });
+      dz.addEventListener('dragover', function (e) {
+        e.preventDefault();
+        dz.classList.add('drag-over');
+      });
+      dz.addEventListener('dragleave', function () {
+        dz.classList.remove('drag-over');
+      });
+      dz.addEventListener('drop', async function (e) {
+        e.preventDefault();
+        dz.classList.remove('drag-over');
+        var dropped = await readSingleDropFolder(e.dataTransfer);
+        if (dropped.entries.length > 0 || dropped.folderName) {
+          applyManualSelection(role, dropped.folderName, dropped.entries);
+        }
+      });
+      inp.addEventListener('change', async function (e) {
+        var files = e.target.files;
+        if (!files || files.length === 0) return;
+        var rel0 = FolderLoader.normalizePath(files[0].webkitRelativePath || '');
+        var folderName = rel0.indexOf('/') !== -1 ? rel0.split('/')[0] : '';
+        var entries = await FolderLoader.readFromFileList(files, true);
+        applyManualSelection(role, folderName, entries);
+      });
+    }
+
+    wireManualDropzone('drop-before-only', 'input-before-dir', 'before');
+    wireManualDropzone('drop-after-only', 'input-after-dir', 'after');
+    wireManualDropzone('drop-feedback-only', 'input-feedback-dir', 'feedback');
+
     $('btn-start-manual-diff').addEventListener('click', function () {
+      var typedAuthor = $('landing-author-input').value.trim();
+      if (typedAuthor) {
+        feedbackMgr.setAuthor(typedAuthor);
+        syncAuthorUI();
+      }
       appState.beforeMap = appState.manualBeforeMap;
       appState.afterMap = appState.manualAfterMap;
-      appState.beforeLabel = 'antes';
-      appState.afterLabel = 'despues';
+      appState.beforeLabel = appState.manualBeforeLabel || 'antes';
+      appState.afterLabel = appState.manualAfterLabel || 'despues';
       appState.rootDirHandle = null;
-      appState.rootName = 'Comparación manual';
+      appState.isSnapshotMode = false;
+      appState.rootName = appState.beforeLabel + ' → ' + appState.afterLabel;
+      appState.reportMeta = { title: appState.rootName };
+      appState.expandedHunks.clear();
+      appState.expandedThreads.clear();
+      appState.openComposer = null;
+      appState.editingCommentId = null;
+      appState.replyingToId = null;
+
       feedbackMgr.clearAll();
+      if (appState.manualFeedbackEntries && appState.manualFeedbackEntries.length > 0) {
+        var payloads = appState.manualFeedbackEntries.map(function (it) {
+          return { filename: it.filename, data: it.rawText };
+        });
+        var res = feedbackMgr.importFeedbackPayloads(payloads);
+        if (res.importedFiles > 0) {
+          showToast('Cargados ' + res.importedFiles + ' ficheros de feedback (' + res.addedComments + ' comentarios).');
+        }
+      }
+
       $('landing-view').classList.add('hidden');
       $('workspace-view').classList.remove('hidden');
+      $('snapshot-banner').classList.add('hidden');
+      $('topbar-title').textContent = appState.rootName;
       $('btn-reload-feedback').classList.add('hidden');
       recomputeAndRender(false);
+      autoRefreshCtrl.sync(false);
     });
 
     // Workspace controls
@@ -5584,7 +6733,8 @@
           '<td>' + (r.counts.blocker ? '<span class="cat-badge cat-blocker">' + r.counts.blocker + '</span>' : '0') + '</td>' +
           '<td>' + (r.counts.question ? '<span class="cat-badge cat-question">' + r.counts.question + '</span>' : '0') + '</td>' +
           '<td>' + r.counts.suggestion + '</td>' +
-          '<td>' + r.counts.approval + '</td>';
+          '<td>' + r.counts.approval + '</td>' +
+          '<td>' + (r.counts.resolved ? '<span class="resolved-badge">' + r.counts.resolved + '</span>' : '0') + '</td>';
 
         tr.addEventListener('click', function () {
           $('modal-status-summary').classList.add('hidden');
@@ -5612,7 +6762,7 @@
 
     $('btn-summary-copy-md').addEventListener('click', function () {
       if (!lastSummaryData) return;
-      var md = FeedbackManager.exportStatusSummaryMarkdown(lastSummaryData, feedbackMgr.getComments());
+      var md = FeedbackManager.exportStatusSummaryMarkdown(lastSummaryData, feedbackMgr.getComments(), feedbackMgr.isCommentResolved);
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(md).then(function () {
           showToast('Acta de revisión copiada en Markdown.');
@@ -5626,7 +6776,7 @@
 
     $('btn-summary-download-md').addEventListener('click', function () {
       if (!lastSummaryData) return;
-      var md = FeedbackManager.exportStatusSummaryMarkdown(lastSummaryData, feedbackMgr.getComments());
+      var md = FeedbackManager.exportStatusSummaryMarkdown(lastSummaryData, feedbackMgr.getComments(), feedbackMgr.isCommentResolved);
       var dateStr = new Date().toISOString().slice(0, 10);
       downloadTextFile('acta_revision_' + dateStr + '.md', md, 'text/markdown;charset=utf-8');
     });
@@ -5648,6 +6798,10 @@
         return;
       }
       appState.onlyMyComments = !appState.onlyMyComments;
+      renderDrawerComments();
+    });
+    $('btn-filter-pending-comments').addEventListener('click', function () {
+      appState.onlyPendingComments = !appState.onlyPendingComments;
       renderDrawerComments();
     });
     $('filter-comment-author').addEventListener('change', renderDrawerComments);
@@ -5678,29 +6832,57 @@
     $('btn-reload-feedback').addEventListener('click', function () {
       refreshFeedbackFromDisk({ silentIfNoChanges: false });
     });
+    $('chk-auto-refresh').addEventListener('change', function (e) {
+      autoRefreshCtrl.setEnabled(e.target.checked);
+    });
+    $('input-auto-refresh-sec').addEventListener('change', function (e) {
+      var normalized = autoRefreshCtrl.setIntervalSec(e.target.value);
+      e.target.value = String(normalized);
+    });
+    $('input-auto-refresh-sec').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var normalized = autoRefreshCtrl.setIntervalSec(e.target.value);
+        e.target.value = String(normalized);
+        e.target.blur();
+      }
+    });
+    document.addEventListener('visibilitychange', function () {
+      autoRefreshCtrl.setPaused(Boolean(document.hidden));
+    });
     function expandAllCommentsForActiveFile() {
       if (!appState.activePath) return;
       var path = appState.activePath;
-      var activeComments = feedbackMgr.getComments({ file: path });
-      activeComments.forEach(function (c) {
+      var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === path; });
+      var rootComments = feedbackMgr.getComments({ file: path, onlyRoot: true });
+      var relocMap = activeF ? CommentRelocator.relocateCommentsForFile(rootComments, activeF) : {};
+      var effComments = rootComments.map(function (c) {
+        var r = relocMap[c.id];
+        return (!r || c.scope === 'file') ? c : Object.assign({}, c, { side: r.side, lineNumber: r.lineNumber, _relocStatus: r.status });
+      });
+
+      effComments.forEach(function (c) {
+        if (c._relocStatus === 'outdated') {
+          appState.expandedThreads.add('outdated:' + path);
+          return;
+        }
         appState.expandedThreads.add(threadKeyForTarget(path, c));
         if (c.lineNumber) {
           appState.expandedThreads.add('line:' + path + ':before:' + c.lineNumber);
           appState.expandedThreads.add('line:' + path + ':after:' + c.lineNumber);
         }
       });
-      var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === path; });
       if (activeF) {
         if (!appState.fullContext) {
           activeF.hunks.forEach(function (h) {
-            if (h.type === 'collapsed' && h.ops.some(function (o) { return commentsForUnifiedOp(activeComments, o).length > 0; })) {
+            if (h.type === 'collapsed' && h.ops.some(function (o) { return commentsForUnifiedOp(effComments, o).length > 0; })) {
               appState.expandedHunks.add(path + ':' + h.id);
             }
           });
           activeF.splitHunks.forEach(function (h) {
             if (h.type === 'collapsed' && h.rows.some(function (r) {
-              return (r.left && commentsForLine(activeComments, 'before', r.left.oldLine).length > 0) ||
-                     (r.right && commentsForLine(activeComments, 'after', r.right.newLine).length > 0);
+              return (r.left && commentsForLine(effComments, 'before', r.left.oldLine).length > 0) ||
+                     (r.right && commentsForLine(effComments, 'after', r.right.newLine).length > 0);
             })) {
               appState.expandedHunks.add(path + ':' + h.id);
             }
@@ -5708,7 +6890,7 @@
         }
         if (activeF.isMarkdown) {
           var blks = MarkdownVisualDiff.diffMarkdownBlocks(activeF.oldText, activeF.newText);
-          var mappedAll = mapCommentsToBlocks(blks, activeComments);
+          var mappedAll = mapCommentsToBlocks(blks, effComments);
           Object.keys(mappedAll).forEach(function (bIdx) {
             if (mappedAll[bIdx].length > 0) appState.expandedThreads.add('blk:' + path + ':' + bIdx);
           });
@@ -5728,12 +6910,13 @@
       if (!appState.activePath) return;
       var path = appState.activePath;
       Array.from(appState.expandedThreads).forEach(function (k) {
-        if (k === 'file:' + path || k.indexOf('blk:' + path + ':') === 0 || k.indexOf('line:' + path + ':') === 0) {
+        if (k === 'file:' + path || k === 'outdated:' + path || k.indexOf('blk:' + path + ':') === 0 || k.indexOf('line:' + path + ':') === 0) {
           appState.expandedThreads.delete(k);
         }
       });
       appState.openComposer = null;
       appState.editingCommentId = null;
+      appState.replyingToId = null;
       renderActiveFilePreservingScroll();
     }
 
@@ -5825,12 +7008,15 @@
         }
         feedbackMgr.markSaved();
       }
+      appState.rootDirHandle = null;
+      autoRefreshCtrl.stop();
       $('workspace-view').classList.add('hidden');
       $('landing-view').classList.remove('hidden');
       syncDirtyUI();
     });
 
     syncAuthorUI();
+    autoRefreshCtrl.sync(false);
 
     // Check if opened as an exported Snapshot HTML
     var embeddedEl = $('embedded-diff-data');
@@ -5858,6 +7044,7 @@
           $('snapshot-banner-note').textContent = appState.reportMeta.note || '';
           $('snapshot-banner-date').textContent = snapData.generatedAt ? 'Generado: ' + snapData.generatedAt.slice(0, 10) : '';
           recomputeAndRender(false);
+          autoRefreshCtrl.sync(false);
         }
       } catch (err) {
         showToast('Error al leer los datos incrustados del informe.');

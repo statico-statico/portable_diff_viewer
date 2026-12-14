@@ -12,8 +12,9 @@ Pensada para **equipos de negocio**, con soporte para comentarios colaborativos 
 portable_diff_analycer/
 ├── comparador.html          <- Herramienta completa (doble clic para abrir)
 ├── abrir_comparador.cmd     <- Lanzador opcional Windows (detecta %USERNAME%)
-├── antes/                   <- Documentos originales
-├── despues/                 <- Documentos actualizados
+├── antes/                   <- Documentos originales (v1)
+├── despues/                 <- Documentos actualizados (v2)
+├── despues_2/               <- Muestra opcional Ronda 2 (v3, para probar con Opciones avanzadas)
 ├── feedback/                <- Comentarios en JSON (1 archivo por revisor, opcional)
 └── tests/                   <- Tests automatizados (Node.js)
 ```
@@ -31,15 +32,27 @@ portable_diff_analycer/
    - **Visual Markdown:** muestra el documento con formato (títulos, listas, tablas) y los cambios resaltados como control de cambios.
    - **Lado a lado / Unificado:** vista técnica tipo Git con líneas `+` en verde, `-` en rojo y resaltado por palabra.
    - Por defecto se muestran solo archivos `.md` / `.markdown`. Activa **"Incluir otros textos"** en la barra superior si quieres ver también `.txt`, `.csv`, `.json`, etc.
-4. **Comentar y dar feedback**
+4. **Comentar, responder y resolver hilos**
    - Haz clic en **💬 Comentar bloque** (en Visual Markdown), en el botón **`+`** al pasar el ratón por una línea, o en **💬 Comentar archivo**.
    - Elige una categoría (`Sugerencia`, `Duda`, `Bloqueante`, `Aprobado`).
+   - Puedes **↩ Responder** a cualquier comentario (incluso de otro compañero) y marcar hilos como **✓ Resuelto** / **↺ Reabrir** sin modificar los JSON de los demás.
+   - Si en una **Ronda 2** actualizas o rotas los documentos (`despues/` → `antes/` y nueva versión en `despues/`), el comparador **reubica y proyecta automáticamente** los comentarios de la ronda anterior a su nueva línea o sección.
    - Marca la casilla **Revisado** cuando termines cada archivo.
-5. **Guardar tu feedback**
+5. **Guardar tu feedback y refresco automático**
    - Haz clic en **💾 Guardar feedback**.
-   - Si abriste la carpeta en Chrome o Edge con permiso de escritura, el archivo `feedback_<tu_usuario>_YYYY-MM-DD.json` se guardará **directamente dentro de la carpeta `feedback/`** (sin pisar los archivos de otros compañeros).
+   - Si abriste la carpeta en Chrome o Edge con permiso de escritura, el archivo estable **`feedback_<tu_usuario>.json`** se guardará o actualizará **directamente dentro de la carpeta `feedback/`** (sin crear duplicados por fecha y sin pisar los archivos de otros compañeros; además sigue siendo compatible con archivos antiguos que lleven fecha).
+   - Junto a **🔄 Refrescar** dispones del selector **Auto (30 s por defecto, editable entre 5 y 3600 s)** para comprobar y cargar automáticamente comentarios nuevos que otros revisores guarden en `feedback/` (p. ej. en carpetas sincronizadas de SharePoint/OneDrive).
    - En otros navegadores se descargará el `.json` para que lo copies en `feedback/` o lo envíes por correo/Teams.
    - Si intentas cerrar o recargar la página con comentarios sin guardar en JSON, el navegador mostrará una **advertencia de seguridad**.
+
+### Cómo probar Ronda 2 (reubicación de comentarios con `despues_2/`)
+
+1. En la pantalla inicial, abre **"Opciones avanzadas: elegir las carpetas antes/, despues/ y feedback/ por separado"**.
+2. Selecciona o arrastra:
+   - **Carpeta ANTES:** `despues/`
+   - **Carpeta DESPUÉS:** `despues_2/`
+   - **Carpeta FEEDBACK (opcional):** `feedback/`
+3. Pulsa **Comparar carpetas seleccionadas** para ver cómo los comentarios de muestra se reubican automáticamente (`fuzzy`, `relocated`, `projected` y `on_deleted`).
 
 ---
 

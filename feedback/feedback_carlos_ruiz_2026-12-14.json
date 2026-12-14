@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0",
+  "schemaVersion": "1.1",
   "exportedAt": "2026-12-14T14:05:00.000Z",
   "reviewer": "Carlos Ruiz",
   "reportMeta": {
@@ -8,26 +8,38 @@
   "summary": {
     "totalFiles": 5,
     "reviewedFiles": 1,
-    "totalComments": 2,
+    "totalComments": 4,
     "byCategory": {
       "suggestion": 0,
       "question": 0,
       "blocker": 0,
-      "approval": 2
+      "approval": 3,
+      "reply": 1
     }
   },
   "reviewedPaths": [
     "guias/onboarding-clientes.md"
   ],
+  "deletedIds": [],
+  "resolutions": {},
   "comments": [
     {
       "id": "cmt_sample_carlos_1",
+      "parentId": null,
       "file": "guias/onboarding-clientes.md",
       "scope": "line",
       "side": "after",
       "lineNumber": 34,
       "blockIndex": null,
       "excerpt": "## Fase 4: Formación rápida y material de apoyo",
+      "anchor": {
+        "lineNumber": 34,
+        "side": "after",
+        "exactText": "## Fase 4: Formación rápida y material de apoyo",
+        "contextBefore": "",
+        "contextAfter": "",
+        "sectionHeading": "## Fase 4: Formación rápida y material de apoyo"
+      },
       "category": "approval",
       "author": "Carlos Ruiz",
       "text": "Muy buena incorporación la fase de píldoras formativas; reduce mucho las dudas de la primera semana.",
@@ -36,17 +48,65 @@
     },
     {
       "id": "cmt_sample_carlos_2",
+      "parentId": null,
       "file": "politica-vacaciones.md",
       "scope": "line",
       "side": "after",
-      "lineNumber": 26,
+      "lineNumber": 23,
       "blockIndex": null,
       "excerpt": "> **Nota importante:** Durante los periodos de cierre trimestral no se aprobarán ausencias simultáneas superiores al 30% del equipo, salvo autorización expresa de Dirección.",
+      "anchor": {
+        "lineNumber": 23,
+        "side": "after",
+        "exactText": "> **Nota importante:** Durante los periodos de cierre trimestral no se aprobarán ausencias simultáneas superiores al 30% del equipo, salvo autorización expresa de Dirección.",
+        "contextBefore": "",
+        "contextAfter": "",
+        "sectionHeading": "## 2. Tabla de aprobación según colectivo"
+      },
       "category": "approval",
       "author": "Carlos Ruiz",
       "text": "De acuerdo con ampliar el límite del 20% al 30% con visto bueno de Dirección.",
       "createdAt": "2026-12-14T14:04:00.000Z",
       "updatedAt": "2026-12-14T14:04:00.000Z"
+    },
+    {
+      "id": "cmt_sample_carlos_reply_1",
+      "parentId": "cmt_sample_maria_1",
+      "file": "politica-vacaciones.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 9,
+      "blockIndex": null,
+      "excerpt": "- Las solicitudes de más de 5 días consecutivos deben enviarse con **10 días hábiles** de antelación.",
+      "anchor": null,
+      "category": "reply",
+      "author": "Carlos Ruiz",
+      "text": "Buen punto María, en julio y agosto conviene subirlo a 15 días hábiles.",
+      "createdAt": "2026-12-14T14:05:00.000Z",
+      "updatedAt": "2026-12-14T14:05:00.000Z"
+    },
+    {
+      "id": "cmt_sample_carlos_3",
+      "parentId": null,
+      "file": "tarifas-2026.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 11,
+      "blockIndex": null,
+      "excerpt": "Todos los importes se muestran sin IVA. La facturación anual incluye un 10% de descuento directo.",
+      "anchor": {
+        "lineNumber": 11,
+        "side": "after",
+        "exactText": "Todos los importes se muestran sin IVA. La facturación anual incluye un 10% de descuento directo.",
+        "contextBefore": "",
+        "contextAfter": "",
+        "sectionHeading": "# Tarifas Oficiales 2026"
+      },
+      "category": "approval",
+      "author": "Carlos Ruiz",
+      "text": "El 10% de descuento en facturación anual encaja con el objetivo comercial de este año.",
+      "createdAt": "2026-12-14T14:05:00.000Z",
+      "updatedAt": "2026-12-14T14:05:00.000Z"
     }
   ]
 }

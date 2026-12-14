@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0",
+  "schemaVersion": "1.1",
   "exportedAt": "2026-12-14T11:30:00.000Z",
   "reviewer": "María López",
   "reportMeta": {
@@ -20,15 +20,26 @@
     "politica-vacaciones.md",
     "tarifas-2026.md"
   ],
+  "deletedIds": [],
+  "resolutions": {},
   "comments": [
     {
       "id": "cmt_sample_maria_1",
+      "parentId": null,
       "file": "politica-vacaciones.md",
       "scope": "line",
       "side": "after",
-      "lineNumber": 11,
+      "lineNumber": 9,
       "blockIndex": null,
       "excerpt": "- Las solicitudes de más de 5 días consecutivos deben enviarse con **10 días hábiles** de antelación.",
+      "anchor": {
+        "lineNumber": 9,
+        "side": "after",
+        "exactText": "- Las solicitudes de más de 5 días consecutivos deben enviarse con **10 días hábiles** de antelación.",
+        "contextBefore": "",
+        "contextAfter": "- Los días pendientes del ejercicio anterior pueden disfrutarse hasta el **15 de marzo** del año siguiente.",
+        "sectionHeading": "## 1. Días disponibles y devengo"
+      },
       "category": "suggestion",
       "author": "María López",
       "text": "Conviene aclarar si los 10 días hábiles aplican también en periodo de verano (julio y agosto).",
@@ -37,12 +48,21 @@
     },
     {
       "id": "cmt_sample_maria_2",
+      "parentId": null,
       "file": "politica-vacaciones.md",
       "scope": "block",
       "side": "after",
-      "lineNumber": 17,
+      "lineNumber": 16,
       "blockIndex": 6,
       "excerpt": "| Colectivo | Días base | Antelación mínima | Aprobador principal |",
+      "anchor": {
+        "lineNumber": 16,
+        "side": "after",
+        "exactText": "| Colectivo | Días base | Antelación mínima | Aprobador principal |",
+        "contextBefore": "",
+        "contextAfter": "| --- | --- | --- | --- |",
+        "sectionHeading": "## 2. Tabla de aprobación según colectivo"
+      },
       "category": "blocker",
       "author": "María López",
       "text": "Falta la fila de Soporte Técnico en la tabla nueva. ¿Se ha eliminado a propósito o debe mantenerse con 23 días?",
@@ -51,12 +71,14 @@
     },
     {
       "id": "cmt_sample_maria_3",
+      "parentId": null,
       "file": "guias/onboarding-clientes.md",
       "scope": "file",
       "side": null,
       "lineNumber": null,
       "blockIndex": null,
       "excerpt": "",
+      "anchor": null,
       "category": "question",
       "author": "María López",
       "text": "¿El nuevo plazo de 72 horas para el enlace de activación ya está soportado por el equipo de IT?",

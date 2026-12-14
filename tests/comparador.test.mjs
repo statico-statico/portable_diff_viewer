@@ -57,7 +57,7 @@ function loadComparadorApi() {
 }
 
 const { api, rawHtml } = loadComparadorApi();
-const { DiffEngine, MarkdownVisualDiff, FolderLoader, FeedbackManager, SnapshotExporter } = api;
+const { DiffEngine, MarkdownVisualDiff, FolderLoader, FeedbackManager, SnapshotExporter, AutoRefreshController } = api;
 
 const toHost = (v) => JSON.parse(JSON.stringify(v));
 
@@ -249,12 +249,16 @@ test('FeedbackManager: resolución de autor (#user / ?user / storage), nombre de
   );
 
   assert.equal(
-    FeedbackManager.buildFeedbackFilename('María López', new Date('2026-12-14T10:00:00Z')),
-    'feedback_maria_lopez_2026-12-14.json'
+    FeedbackManager.buildFeedbackFilename('María López'),
+    'feedback_maria_lopez.json'
   );
   assert.equal(
-    FeedbackManager.buildFeedbackFilename('', new Date('2026-12-14T10:00:00Z')),
-    'feedback_anonimo_2026-12-14.json'
+    FeedbackManager.buildFeedbackFilename(''),
+    'feedback_anonimo.json'
+  );
+  assert.equal(
+    FeedbackManager.buildFeedbackFilename('María López', { includeDate: true, date: new Date('2026-12-14T10:00:00Z') }),
+    'feedback_maria_lopez_2026-12-14.json'
   );
 
   const mgr = FeedbackManager.createManager({ initialAuthor: 'Ana Gómez', storage });
@@ -310,7 +314,7 @@ test('FeedbackManager: resolución de autor (#user / ?user / storage), nombre de
 
   // Exporting onlyCurrentAuthor keeps only Ana's comment
   const mineOnly = mgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 3 });
-  assert.equal(mineOnly.schemaVersion, '1.0');
+  assert.equal(mineOnly.schemaVersion, '1.1');
   assert.equal(mineOnly.comments.length, 1);
   assert.equal(mineOnly.comments[0].author, 'Ana Gómez');
   assert.equal(mineOnly.summary.byCategory.blocker, 1);
@@ -391,6 +395,11 @@ test('Autocontención y protección de salida en comparador.html', () => {
   assert.ok(rawHtml.includes('INITIAL_SHELL_HTML'), 'Debe capturar la plantilla limpia para exportar snapshots');
   assert.ok(rawHtml.includes('id="embedded-diff-data"'), 'Debe incluir el contenedor JSON de snapshot');
   assert.ok(rawHtml.includes('id="btn-refresh-feedback"'), 'Debe incluir el botón visible de refrescar feedback');
+  assert.ok(rawHtml.includes('id="auto-refresh-control"'), 'Debe incluir el contenedor de auto-refresco');
+  assert.ok(rawHtml.includes('id="chk-auto-refresh"'), 'Debe incluir el selector para activar/desactivar auto-refresco');
+  assert.ok(rawHtml.includes('id="input-auto-refresh-sec"'), 'Debe incluir el campo editable de segundos para auto-refresco');
+  assert.ok(rawHtml.includes('id="drop-feedback-only"'), 'Debe incluir la zona de carga opcional de feedback/ en Opciones avanzadas');
+  assert.ok(rawHtml.includes('id="input-feedback-dir"'), 'Debe incluir el input de carpeta feedback/ en Opciones avanzadas');
   assert.ok(rawHtml.includes('data-context="full"') && rawHtml.includes('data-context="changes"'), 'Debe incluir selector Completo / Solo cambios');
   assert.ok(rawHtml.includes('comment-bubble-btn'), 'Debe incluir burbujas colapsables de comentarios');
   assert.ok(rawHtml.includes('refreshFeedbackFromDisk'), 'Debe refrescar feedback automáticamente al guardar');
@@ -641,8 +650,361 @@ test('FeedbackManager: semáforo de resumen, revisores por archivo y exportació
   assert.ok(csv.includes(';'), 'CSV debe usar punto y coma como separador');
   assert.ok(csv.includes('politica-vacaciones.md'));
 
-  const md = FeedbackManager.exportStatusSummaryMarkdown(summary, mgr.getComments());
+  const md = FeedbackManager.exportStatusSummaryMarkdown(summary, mgr.getComments(), mgr.isCommentResolved);
   assert.ok(md.includes('# Acta de Revisión Documental'));
   assert.ok(md.includes('🔴 Bloqueante'));
   assert.ok(md.includes('Puntos críticos abiertos'));
+});
+
+test('CommentRelocator: reubicación multi-ronda y rotación v2 -> v3 (exacto, desplazado, fuzzy, proyectado, sección y outdated)', () => {
+  const { CommentRelocator } = api;
+
+  const v2 = [
+    '# Manual Operativo',
+    '',
+    '## 1. Introducción',
+    'El plazo estándar de respuesta es de 48 horas.',
+    '',
+    '## 2. Facturación',
+    'Las facturas se emiten el día 5 de cada mes.',
+    'Las devoluciones se tramitan mediante formulario físico en oficina.',
+    '',
+    '## 3. Cierre legado',
+    'Esta sección desaparecerá por completo.'
+  ].join('\n');
+
+  // Capture anchors on v2 (as in Ronda 1 where v2 was in despues/)
+  const fileR1 = { oldText: '', newText: v2, ops: DiffEngine.diffLines('', v2) };
+  const anchorIntro = CommentRelocator.captureAnchor(fileR1, 'after', 4);
+  const anchorFact = CommentRelocator.captureAnchor(fileR1, 'after', 7);
+  const anchorRewritten = CommentRelocator.captureAnchor(fileR1, 'after', 8);
+  const anchorGone = CommentRelocator.captureAnchor(fileR1, 'after', 11);
+
+  // Rotate versions for Ronda 2: v2 becomes antes/, v3 becomes despues/
+  const v3 = [
+    '# Manual Operativo',
+    '',
+    '## 0. Alcance nuevo',
+    'Este bloque añadido desplaza todo 3 líneas hacia abajo.',
+    '',
+    '## 1. Introducción',
+    'El plazo estándar de respuesta es de 48 horas.',
+    '',
+    '## 2. Facturación',
+    'Las facturas electrónicas se emiten el día 5 de cada mes.',
+    'Todo reembolso se gestionará exclusivamente desde el portal de clientes web.'
+  ].join('\n');
+
+  const cmp = FolderLoader.computeComparison({ 'manual.md': v2 }, { 'manual.md': v3 });
+  const fileR2 = cmp.files[0];
+
+  // 1) Exact displaced (L4 -> L7)
+  const rIntro = CommentRelocator.relocateCommentForFile({ id: 'c1', scope: 'line', side: 'after', lineNumber: 4, excerpt: anchorIntro.exactText, anchor: anchorIntro }, fileR2);
+  assert.equal(rIntro.side, 'after');
+  assert.equal(rIntro.lineNumber, 7);
+  assert.equal(rIntro.status, 'relocated');
+
+  // 2) Fuzzy edited in v3 (L7 -> L10)
+  const rFact = CommentRelocator.relocateCommentForFile({ id: 'c2', scope: 'line', side: 'after', lineNumber: 7, excerpt: anchorFact.exactText, anchor: anchorFact }, fileR2);
+  assert.equal(rFact.side, 'after');
+  assert.equal(rFact.lineNumber, 10);
+  assert.equal(rFact.status, 'fuzzy');
+
+  // 3) Completely rewritten in v3 (<50% similarity), projected from v2 in antes/ through diff ops to L11!
+  const rRewritten = CommentRelocator.relocateCommentForFile({ id: 'c3', scope: 'line', side: 'after', lineNumber: 8, excerpt: anchorRewritten.exactText, anchor: anchorRewritten }, fileR2);
+  assert.equal(rRewritten.side, 'after');
+  assert.equal(rRewritten.lineNumber, 11);
+  assert.equal(rRewritten.status, 'projected');
+
+  // 4) Section & line deleted in v3 (still visible on deleted side of antes/) -> on_deleted
+  const rDeleted = CommentRelocator.relocateCommentForFile({ id: 'c4', scope: 'line', side: 'after', lineNumber: 11, excerpt: anchorGone.exactText, anchor: anchorGone }, fileR2);
+  assert.equal(rDeleted.status, 'on_deleted');
+  assert.equal(rDeleted.side, 'before');
+  assert.equal(rDeleted.lineNumber, 11);
+
+  // 5) Outdated when section & line are gone from both antes/ and despues/ (e.g. Ronda 3: v3 -> v4)
+  const cmpR3 = FolderLoader.computeComparison({ 'manual.md': v3 }, { 'manual.md': v3 });
+  const rOutdated = CommentRelocator.relocateCommentForFile({ id: 'c4b', scope: 'line', side: 'after', lineNumber: 11, excerpt: anchorGone.exactText, anchor: anchorGone }, cmpR3.files[0]);
+  assert.equal(rOutdated.status, 'outdated');
+  assert.equal(rOutdated.lineNumber, null);
+
+  // 6) Section fallback when paragraph removed from both versions but heading still exists
+  const anchorSub = { lineNumber: 8, side: 'after', exactText: 'Párrafo completamente distinto que ya no está ni en v2.', contextBefore: '', contextAfter: '', sectionHeading: '## 2. Facturación' };
+  const rSec = CommentRelocator.relocateCommentForFile({ id: 'c5', scope: 'line', side: 'after', lineNumber: 8, excerpt: anchorSub.exactText, anchor: anchorSub }, fileR2);
+  assert.equal(rSec.status, 'section_fallback');
+  assert.equal(rSec.lineNumber, 9);
+});
+
+test('FeedbackManager v1.1: hilos de respuestas (parentId), resoluciones multi-usuario, semáforo y tombstones', () => {
+  // Reviewer 1 (María) creates a blocker
+  const mariaMgr = FeedbackManager.createManager({ initialAuthor: 'María López' });
+  const blocker = mariaMgr.addComment({
+    file: 'politica-vacaciones.md',
+    scope: 'line',
+    side: 'after',
+    lineNumber: 17,
+    excerpt: '| Colectivo |',
+    category: 'blocker',
+    text: 'Falta Soporte Técnico'
+  });
+  const toDelete = mariaMgr.addComment({
+    file: 'politica-vacaciones.md',
+    scope: 'file',
+    category: 'suggestion',
+    text: 'Borrar luego'
+  });
+  const mariaOldJson = JSON.stringify(mariaMgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 2 }));
+
+  // María deletes the second comment and saves new file (with tombstone)
+  mariaMgr.deleteComment(toDelete.id);
+  const mariaNewJson = JSON.stringify(mariaMgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 2 }));
+
+  // Reviewer 2 (Raúl) imports María's comment, replies, and marks it resolved in his own JSON
+  const raulMgr = FeedbackManager.createManager({ initialAuthor: 'Raúl Hernández' });
+  raulMgr.importFeedbackPayloads([{ filename: 'feedback_maria_lopez.json', data: mariaNewJson }]);
+  const reply = raulMgr.addReply(blocker.id, { text: 'En la próxima edición añadiremos la fila de Soporte Técnico.' });
+  assert.ok(reply && reply.parentId === blocker.id);
+  raulMgr.setCommentResolution(blocker.id, 'resolved', 'Aplicado en v3');
+
+  const raulJson = JSON.stringify(raulMgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 2 }));
+  const parsedRaul = JSON.parse(raulJson);
+  assert.equal(parsedRaul.comments.length, 1, 'Solo exporta la respuesta de Raúl');
+  assert.ok(parsedRaul.resolutions[blocker.id], 'Exporta la resolución de Raúl');
+
+  // Coordinator merges María old dated JSON + María new JSON + Raúl JSON
+  const coord = FeedbackManager.createManager({ initialAuthor: 'Coordinador' });
+  coord.importFeedbackPayloads([
+    { filename: 'feedback_maria_lopez_2026-12-13.json', data: mariaOldJson },
+    { filename: 'feedback_maria_lopez.json', data: mariaNewJson },
+    { filename: 'feedback_raul_hernandez.json', data: raulJson }
+  ]);
+
+  // Tombstone prevented deleted comment from resurrecting!
+  assert.equal(coord.getComments({ onlyRoot: true }).length, 1);
+  assert.equal(coord.getReplies(blocker.id).length, 1);
+  assert.equal(coord.isCommentResolved(blocker.id), true);
+
+  // Traffic light switches to 🟢 Listo because the blocker is resolved!
+  const summary = coord.buildStatusSummary([{ path: 'politica-vacaciones.md', status: 'modified', additions: 5, deletions: 2 }]);
+  assert.equal(summary.totals.blockerFiles, 0);
+  assert.equal(summary.totals.readyFiles, 1);
+  assert.equal(summary.rows[0].counts.resolved, 1);
+});
+
+test('AutoRefreshController: normalización, persistencia y valores por defecto (30 s)', () => {
+  assert.equal(AutoRefreshController.DEFAULT_INTERVAL_SEC, 30);
+  assert.equal(AutoRefreshController.normalizeIntervalSec(undefined), 30);
+  assert.equal(AutoRefreshController.normalizeIntervalSec(''), 30);
+  assert.equal(AutoRefreshController.normalizeIntervalSec('abc'), 30);
+  assert.equal(AutoRefreshController.normalizeIntervalSec(-10), 30);
+  assert.equal(AutoRefreshController.normalizeIntervalSec(0), 30);
+  assert.equal(AutoRefreshController.normalizeIntervalSec(2), 5);
+  assert.equal(AutoRefreshController.normalizeIntervalSec(45.6), 46);
+  assert.equal(AutoRefreshController.normalizeIntervalSec(9999), 3600);
+
+  const storage = createMemoryStorage();
+  const initial = AutoRefreshController.loadConfig(storage);
+  assert.equal(initial.enabled, true);
+  assert.equal(initial.intervalSec, 30);
+
+  AutoRefreshController.saveConfig(storage, { enabled: false, intervalSec: 2 });
+  const reloaded = AutoRefreshController.loadConfig(storage);
+  assert.equal(reloaded.enabled, false);
+  assert.equal(reloaded.intervalSec, 5);
+});
+
+test('AutoRefreshController: ciclo de vida del temporizador, edición de intervalo, pausa y no-solapamiento', async () => {
+  const storage = createMemoryStorage();
+  let nextId = 1;
+  const timers = new Map();
+  let ticks = 0;
+  let canRunFlag = false;
+  let resolvePending = null;
+  let stateChanges = 0;
+
+  const ctrl = AutoRefreshController.create({
+    storage,
+    canRun: () => canRunFlag,
+    onStateChange: () => { stateChanges++; },
+    setIntervalFn: (fn, ms) => {
+      const id = nextId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearIntervalFn: (id) => {
+      timers.delete(id);
+    },
+    onTick: () => {
+      ticks++;
+      if (resolvePending) return resolvePending;
+      return Promise.resolve('ok');
+    }
+  });
+
+  // No debe arrancar si canRun() es false
+  let st = ctrl.sync();
+  assert.equal(st.running, false);
+  assert.equal(st.available, false);
+  assert.equal(timers.size, 0);
+
+  // Al estar disponible, arranca con 30 s (30000 ms)
+  canRunFlag = true;
+  st = ctrl.sync();
+  assert.equal(st.running, true);
+  assert.equal(st.available, true);
+  assert.equal(st.intervalSec, 30);
+  assert.equal(timers.size, 1);
+  const firstTimer = [...timers.values()][0];
+  assert.equal(firstTimer.ms, 30000);
+
+  // Editar intervalo reinicia el timer con el nuevo tiempo (15000 ms)
+  const appliedSec = ctrl.setIntervalSec(15);
+  assert.equal(appliedSec, 15);
+  assert.equal(timers.size, 1);
+  const secondTimer = [...timers.values()][0];
+  assert.equal(secondTimer.ms, 15000);
+
+  // Evitar solapamiento cuando una lectura sigue en curso (inFlight)
+  let manualResolve;
+  resolvePending = new Promise((r) => { manualResolve = r; });
+  const p1 = ctrl.triggerNow();
+  assert.equal(ctrl.getState().inFlight, true);
+  const p2 = ctrl.triggerNow();
+  assert.equal(ticks, 1, 'No debe lanzar otro tick mientras inFlight sea true');
+  manualResolve('done');
+  await Promise.all([p1, p2]);
+  resolvePending = null;
+  assert.equal(ctrl.getState().inFlight, false);
+
+  // Pausar detiene el timer sin cambiar enabled; reanudar lo vuelve a arrancar y refresca
+  ctrl.setPaused(true);
+  assert.equal(ctrl.getState().running, false);
+  assert.equal(ctrl.getState().enabled, true);
+  assert.equal(timers.size, 0);
+
+  ctrl.setPaused(false);
+  assert.equal(ctrl.getState().running, true);
+  assert.equal(timers.size, 1);
+  assert.equal(ticks, 2, 'Reanudar tras pausa debe disparar un refresco inmediato');
+
+  // Desactivar limpia el timer y persiste en storage
+  ctrl.setEnabled(false);
+  assert.equal(ctrl.getState().enabled, false);
+  assert.equal(ctrl.getState().running, false);
+  assert.equal(timers.size, 0);
+  assert.equal(AutoRefreshController.loadConfig(storage).enabled, false);
+  assert.ok(stateChanges > 0);
+});
+
+test('FeedbackManager.importFeedbackPayloads: reporta hasChanges, resoluciones, revisiones y eliminaciones', () => {
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Ana' });
+  const c1 = {
+    id: 'c-auto-1',
+    file: 'doc.md',
+    scope: 'file',
+    category: 'suggestion',
+    author: 'Carlos',
+    text: 'Revisar título',
+    createdAt: '2026-12-14T10:00:00.000Z',
+    updatedAt: '2026-12-14T10:00:00.000Z'
+  };
+  const payload1 = JSON.stringify({
+    schemaVersion: '1.1',
+    reviewer: 'Carlos',
+    comments: [c1],
+    resolutions: {},
+    reviewedPaths: ['doc.md'],
+    deletedIds: []
+  });
+
+  const res1 = mgr.importFeedbackPayloads([{ filename: 'feedback_carlos.json', data: payload1 }]);
+  assert.equal(res1.addedComments, 1);
+  assert.equal(res1.updatedReviews, 1);
+  assert.equal(res1.hasChanges, true);
+
+  // Re-importar exactamente lo mismo debe devolver hasChanges: false
+  const resSame = mgr.importFeedbackPayloads([{ filename: 'feedback_carlos.json', data: payload1 }]);
+  assert.equal(resSame.addedComments, 0);
+  assert.equal(resSame.updatedComments, 0);
+  assert.equal(resSame.updatedResolutions, 0);
+  assert.equal(resSame.removedComments, 0);
+  assert.equal(resSame.updatedReviews, 0);
+  assert.equal(resSame.hasChanges, false);
+
+  // Nueva resolución + comentario borrado por tombstone => hasChanges: true
+  const payload2 = JSON.stringify({
+    schemaVersion: '1.1',
+    reviewer: 'Carlos',
+    comments: [],
+    resolutions: {
+      'c-auto-1': { status: 'resolved', by: 'Carlos', at: '2026-12-14T10:05:00.000Z', note: 'Hecho' }
+    },
+    reviewedPaths: ['doc.md'],
+    deletedIds: ['c-auto-1']
+  });
+  const res2 = mgr.importFeedbackPayloads([{ filename: 'feedback_carlos.json', data: payload2 }]);
+  assert.equal(res2.updatedResolutions, 1);
+  assert.equal(res2.removedComments, 1);
+  assert.equal(res2.hasChanges, true);
+});
+
+test('Integración Ronda 2 real: despues/ vs despues_2/ con feedback/*.json reubica comentarios (fuzzy, relocated, projected, on_deleted)', () => {
+  const { CommentRelocator } = api;
+
+  function walkRel(dir, prefix) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        out.push(...walkRel(full, rel));
+      } else if (entry.isFile()) {
+        out.push({ relativePath: rel, text: fs.readFileSync(full, 'utf8') });
+      }
+    }
+    return out;
+  }
+
+  // 1) classifyBundleEntries debe seguir ignorando despues_2/ en carga estándar de 1 clic
+  const allEntries = [
+    ...walkRel(path.join(PROJECT_DIR, 'antes'), 'antes'),
+    ...walkRel(path.join(PROJECT_DIR, 'despues'), 'despues'),
+    ...walkRel(path.join(PROJECT_DIR, 'despues_2'), 'despues_2'),
+    ...walkRel(path.join(PROJECT_DIR, 'feedback'), 'feedback')
+  ];
+  const stdBundle = FolderLoader.classifyBundleEntries(allEntries);
+  assert.equal(stdBundle.afterLabel, 'despues');
+  assert.ok(!stdBundle.afterMap['politica-vacaciones.md'].includes('Edición v3'));
+
+  // 2) Carga manual Ronda 2: ANTES = despues/, DESPUÉS = despues_2/
+  const beforeEntries = walkRel(path.join(PROJECT_DIR, 'despues'), '');
+  const afterEntries = walkRel(path.join(PROJECT_DIR, 'despues_2'), '');
+  const beforeMap = Object.fromEntries(beforeEntries.filter((e) => FolderLoader.isSupportedTextFile(e.relativePath)).map((e) => [e.relativePath, e.text]));
+  const afterMap = Object.fromEntries(afterEntries.filter((e) => FolderLoader.isSupportedTextFile(e.relativePath)).map((e) => [e.relativePath, e.text]));
+
+  const cmpR2 = FolderLoader.computeComparison(beforeMap, afterMap, { includeNonMd: true });
+  const byPath = Object.fromEntries(cmpR2.files.map((f) => [f.path, f]));
+
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Coordinador' });
+  mgr.importFeedbackPayloads(
+    walkRel(path.join(PROJECT_DIR, 'feedback'), '').map((f) => ({ filename: f.relativePath, data: f.text }))
+  );
+
+  // politica-vacaciones.md: fuzzy, relocated, projected + hilo conservado
+  const pvComments = toHost(mgr.getComments({ file: 'politica-vacaciones.md', onlyRoot: true }));
+  const pvReloc = CommentRelocator.relocateCommentsForFile(pvComments, byPath['politica-vacaciones.md']);
+  assert.equal(pvReloc['cmt_sample_maria_1'].status, 'fuzzy');
+  assert.equal(pvReloc['cmt_sample_maria_2'].status, 'relocated');
+  assert.equal(pvReloc['cmt_sample_carlos_2'].status, 'projected');
+  assert.equal(mgr.getReplies('cmt_sample_maria_1').length, 1);
+
+  // guias/onboarding-clientes.md: Fase 4 desplazada -> relocated
+  const obComments = toHost(mgr.getComments({ file: 'guias/onboarding-clientes.md', onlyRoot: true }));
+  const obReloc = CommentRelocator.relocateCommentsForFile(obComments, byPath['guias/onboarding-clientes.md']);
+  assert.equal(obReloc['cmt_sample_carlos_1'].status, 'relocated');
+
+  // tarifas-2026.md: nota de IVA eliminada y movida a otra sección -> on_deleted
+  const tfComments = toHost(mgr.getComments({ file: 'tarifas-2026.md', onlyRoot: true }));
+  const tfReloc = CommentRelocator.relocateCommentsForFile(tfComments, byPath['tarifas-2026.md']);
+  assert.equal(tfReloc['cmt_sample_carlos_3'].status, 'on_deleted');
 });
