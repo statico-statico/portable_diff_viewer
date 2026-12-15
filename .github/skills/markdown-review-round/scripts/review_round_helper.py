@@ -13,7 +13,9 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
+import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -46,6 +48,48 @@ def _utc_iso_now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+def _is_symlink_or_junction(path: Path) -> bool:
+    """Return True if path is a symlink, Windows junction, or reparse point."""
+    if os.path.islink(path):
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    if callable(isjunction) and isjunction(path):
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(file_attrs & reparse_flag)
+
+
+def _assert_no_symlinks_in_tree(root_dir: Path) -> None:
+    """Fail closed if root_dir or any descendant is a symlink or junction."""
+    if _is_symlink_or_junction(root_dir):
+        raise ValueError(f"Se rechazó el enlace simbólico o junction: '{root_dir}'.")
+    for cur_root, dirs, files in os.walk(root_dir, followlinks=False):
+        cur_path = Path(cur_root)
+        for d in dirs:
+            dp = cur_path / d
+            if _is_symlink_or_junction(dp):
+                raise ValueError(f"Se rechazó la carpeta enlazada: '{dp}'.")
+        for f in files:
+            fp = cur_path / f
+            if _is_symlink_or_junction(fp):
+                raise ValueError(f"Se rechazó el archivo enlazado: '{fp}'.")
+
+
+def _is_within_dir(base_dir: Path, candidate: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(base_dir.resolve())
+        return True
+    except ValueError:
+        return False
+
+
 def _load_merged_feedback(feedback_dir: Path) -> dict[str, Any]:
     """Load and merge all feedback/*.json using comparator.html rules."""
     comments_by_id: dict[str, dict[str, Any]] = {}
@@ -54,10 +98,25 @@ def _load_merged_feedback(feedback_dir: Path) -> dict[str, Any]:
     reviewed_paths: set[str] = set()
     source_files: list[str] = []
 
-    if feedback_dir.is_dir():
-        for path in sorted(feedback_dir.rglob("*.json")):
-            if not path.is_file():
-                continue
+    if feedback_dir.is_dir() and not _is_symlink_or_junction(feedback_dir):
+        json_paths: list[Path] = []
+        for cur_root, dirs, files in os.walk(feedback_dir, followlinks=False):
+            cur_path = Path(cur_root)
+            dirs[:] = sorted(d for d in dirs if not _is_symlink_or_junction(cur_path / d))
+            for fname in sorted(files):
+                if not fname.lower().endswith(".json"):
+                    continue
+                fp = cur_path / fname
+                if _is_symlink_or_junction(fp) or not _is_within_dir(feedback_dir, fp):
+                    continue
+                try:
+                    st = os.lstat(fp)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    json_paths.append(fp)
+
+        for path in sorted(json_paths):
             try:
                 data = json.loads(path.read_text(encoding="utf-8-sig"))
             except Exception:
@@ -296,11 +355,55 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _copy_regular_file_no_follow(src_file: Path, dst_file: Path) -> None:
+    if _is_symlink_or_junction(src_file):
+        raise ValueError(f"Se rechazó el archivo enlazado: '{src_file}'.")
+    st = os.lstat(src_file)
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Se rechazó una entrada que no es archivo regular: '{src_file}'.")
+
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | o_nofollow
+    fd = os.open(src_file, flags)
+    try:
+        rf = os.fdopen(fd, "rb")
+    except Exception:
+        os.close(fd)
+        raise
+    with rf, open(dst_file, "wb") as wf:
+        shutil.copyfileobj(rf, wf)
+    shutil.copystat(src_file, dst_file, follow_symlinks=False)
+
+
 def _copy_tree_clean(src: Path, dst: Path) -> int:
+    _assert_no_symlinks_in_tree(src)
+    if _is_symlink_or_junction(dst):
+        raise ValueError(f"Se rechazó el destino enlazado: '{dst}'.")
     if dst.exists():
+        _assert_no_symlinks_in_tree(dst)
         shutil.rmtree(dst)
-    shutil.copytree(src, dst)
-    return sum(1 for p in dst.rglob("*") if p.is_file())
+
+    dst.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for cur_root, dirs, files in os.walk(src, followlinks=False):
+        cur_path = Path(cur_root)
+        rel = cur_path.relative_to(src)
+        target_dir = dst / rel
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        for d in dirs:
+            dp = cur_path / d
+            if _is_symlink_or_junction(dp):
+                raise ValueError(f"Se rechazó la carpeta enlazada: '{dp}'.")
+            (target_dir / d).mkdir(parents=True, exist_ok=True)
+
+        for f in files:
+            sf = cur_path / f
+            df = target_dir / f
+            _copy_regular_file_no_follow(sf, df)
+            copied += 1
+
+    return copied
 
 
 def cmd_rotate(args: argparse.Namespace) -> int:
@@ -309,28 +412,42 @@ def cmd_rotate(args: argparse.Namespace) -> int:
     after_dir = root / "despues"
     dry_dir = root / "despues_2"
 
+    if _is_symlink_or_junction(after_dir):
+        print(f"Error: '{after_dir}' es un enlace simbólico o junction y no se permite.", file=sys.stderr)
+        return 1
+
     if not after_dir.is_dir():
         print(f"Error: no existe la carpeta '{after_dir}'.", file=sys.stderr)
         return 1
 
-    if args.dry_run:
-        count = _copy_tree_clean(after_dir, dry_dir)
-        print(f"[dry-run] Copiados {count} archivos de despues/ -> despues_2/ (antes/ y despues/ intactos).")
+    try:
+        if args.dry_run:
+            count = _copy_tree_clean(after_dir, dry_dir)
+            print(f"[dry-run] Copiados {count} archivos de despues/ -> despues_2/ (antes/ y despues/ intactos).")
+            return 0
+
+        if args.archive and before_dir.is_dir():
+            if _is_symlink_or_junction(before_dir):
+                print(f"Error: '{before_dir}' es un enlace simbólico o junction y no se permite.", file=sys.stderr)
+                return 1
+            archive_base = Path(args.archive)
+            if not archive_base.is_absolute():
+                archive_base = root / archive_base
+            if _is_symlink_or_junction(archive_base):
+                print(f"Error: '{archive_base}' es un enlace simbólico o junction y no se permite.", file=sys.stderr)
+                return 1
+            stamp = _dt.datetime.now().strftime("ronda_%Y%m%d_%H%M%S")
+            arch_dest = archive_base / stamp
+            arch_dest.parent.mkdir(parents=True, exist_ok=True)
+            arch_count = _copy_tree_clean(before_dir, arch_dest)
+            print(f"Archivada versión anterior antes/ ({arch_count} archivos) en {arch_dest}.")
+
+        rotated_count = _copy_tree_clean(after_dir, before_dir)
+        print(f"Rotación completada: despues/ -> antes/ ({rotated_count} archivos). Ya puedes editar la nueva versión en despues/.")
         return 0
-
-    if args.archive and before_dir.is_dir():
-        archive_base = Path(args.archive)
-        if not archive_base.is_absolute():
-            archive_base = root / archive_base
-        stamp = _dt.datetime.now().strftime("ronda_%Y%m%d_%H%M%S")
-        arch_dest = archive_base / stamp
-        arch_dest.parent.mkdir(parents=True, exist_ok=True)
-        arch_count = _copy_tree_clean(before_dir, arch_dest)
-        print(f"Archivada versión anterior antes/ ({arch_count} archivos) en {arch_dest}.")
-
-    rotated_count = _copy_tree_clean(after_dir, before_dir)
-    print(f"Rotación completada: despues/ -> antes/ ({rotated_count} archivos). Ya puedes editar la nueva versión en despues/.")
-    return 0
+    except ValueError as exc:
+        print(f"Error de seguridad: {exc}", file=sys.stderr)
+        return 1
 
 
 def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
@@ -354,6 +471,9 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
     parents_by_id = merged["commentsById"]
 
     out_file = feedback_dir / args.filename
+    if _is_symlink_or_junction(out_file) or not _is_within_dir(feedback_dir, out_file):
+        print(f"Error: ruta de salida no permitida en feedback/: '{out_file}'.", file=sys.stderr)
+        return 1
     existing_comments: list[dict[str, Any]] = []
     if out_file.is_file():
         try:

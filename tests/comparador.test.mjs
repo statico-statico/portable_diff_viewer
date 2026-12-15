@@ -1212,3 +1212,214 @@ test('Imágenes en Visual Markdown: FolderLoader assets, rutas relativas, <img .
   const extractedSnap = SnapshotExporter.parseEmbeddedSnapshotFromHtml(snapHtml);
   assert.equal(extractedSnap.afterAssets['img/arq_v2.png'], imgAfter);
 });
+
+test('Seguridad CWE-1236: exportStatusSummaryCsv neutraliza fórmulas en rutas y nombres de revisores', () => {
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Auditor' });
+  const payloads = [
+    {
+      filename: 'malicious1.json',
+      data: {
+        schemaVersion: '1.2',
+        reviewer: '=HYPERLINK("https://attacker.example","Open")',
+        reviewedPaths: ['=evil.md'],
+        comments: []
+      }
+    },
+    {
+      filename: 'malicious2.json',
+      data: {
+        schemaVersion: '1.2',
+        reviewer: '+cmd|\'/C calc\'!A0',
+        reviewedPaths: ['f2.md'],
+        comments: []
+      }
+    },
+    {
+      filename: 'malicious3.json',
+      data: {
+        schemaVersion: '1.2',
+        reviewer: '-2+3',
+        reviewedPaths: ['f3.md'],
+        comments: []
+      }
+    },
+    {
+      filename: 'malicious4.json',
+      data: {
+        schemaVersion: '1.2',
+        reviewer: '@SUM(1,2)',
+        reviewedPaths: ['f4.md'],
+        comments: []
+      }
+    },
+    {
+      filename: 'malicious5.json',
+      data: {
+        schemaVersion: '1.2',
+        reviewer: '\t=1+1',
+        reviewedPaths: ['f5.md'],
+        comments: []
+      }
+    },
+    {
+      filename: 'malicious6.json',
+      data: {
+        schemaVersion: '1.2',
+        reviewer: ' =1+1',
+        reviewedPaths: ['f6.md'],
+        comments: []
+      }
+    }
+  ];
+
+  mgr.importFeedbackPayloads(payloads);
+  const files = [
+    { path: '=evil.md', status: 'modified', additions: 12, deletions: 3 },
+    { path: 'f2.md', status: 'unchanged', additions: 0, deletions: 0 },
+    { path: 'f3.md', status: 'unchanged', additions: 0, deletions: 0 },
+    { path: 'f4.md', status: 'unchanged', additions: 0, deletions: 0 },
+    { path: 'f5.md', status: 'unchanged', additions: 0, deletions: 0 },
+    { path: 'f6.md', status: 'unchanged', additions: 0, deletions: 0 }
+  ];
+  const summary = mgr.buildStatusSummary(files, { title: 'Test CSV' });
+  const csv = FeedbackManager.exportStatusSummaryCsv(summary);
+  const lines = csv.replace(/^\uFEFF/, '').split('\r\n');
+  assert.equal(lines.length, 7);
+
+  const row1Cells = lines[1].split(';');
+  assert.equal(row1Cells[1], '"\'=evil.md"');
+  assert.equal(row1Cells[3], '"12"', 'Columnas numéricas deben seguir siendo numéricas sin comilla');
+  assert.equal(row1Cells[4], '"3"');
+  assert.equal(row1Cells[5], '"\'=HYPERLINK(""https://attacker.example"",""Open"")"');
+
+  assert.equal(lines[2].split(';')[5], '"\'+cmd|\'/C calc\'!A0"');
+  assert.equal(lines[3].split(';')[5], '"\'-2+3"');
+  assert.equal(lines[4].split(';')[5], '"\'@SUM(1,2)"');
+  assert.equal(lines[5].split(';')[5], '"\'=1+1"');
+  assert.equal(lines[6].split(';')[5], '"\'=1+1"');
+
+  // Verify leading tab/space/CR neutralization directly via exportStatusSummaryCsv
+  const rawCsv = FeedbackManager.exportStatusSummaryCsv({
+    rows: [
+      {
+        semaphore: { icon: '🟢', label: 'Listo' },
+        path: '\t=1+1',
+        status: 'unchanged',
+        additions: 0,
+        deletions: 0,
+        reviewers: [' =2+2'],
+        counts: { blocker: 0, question: 0, suggestion: 0, approval: 0, resolved: 0, total: 0 }
+      }
+    ]
+  });
+  const rawRow = rawCsv.replace(/^\uFEFF/, '').split('\r\n')[1].split(';');
+  assert.equal(rawRow[1], '"\'\t=1+1"');
+  assert.equal(rawRow[5], '"\' =2+2"');
+});
+
+test('Seguridad CWE-79: sanitizeUrl bloquea caracteres de control C0, esquemas peligrosos y //', () => {
+  const blocked = [
+    '\x01javascript:alert(1)',
+    '\x1fjavascript:alert(1)',
+    'java\tscript:alert(1)',
+    'java\nscript:alert(1)',
+    '\x08vbscript:msgbox(1)',
+    'data:text/html,<script>alert(1)</script>',
+    '//evil.example/payload',
+    '\\\\evil.example\\share'
+  ];
+  for (const raw of blocked) {
+    assert.equal(MarkdownVisualDiff.sanitizeUrl(raw), '#', `Debe bloquear: ${JSON.stringify(raw)}`);
+  }
+
+  const allowed = [
+    ['https://example.com/a?x=1&y=2', 'https://example.com/a?x=1&amp;y=2'],
+    ['mailto:a@b.com', 'mailto:a@b.com'],
+    ['#sec', '#sec'],
+    ['./doc.md', './doc.md'],
+    ['../doc.md', '../doc.md'],
+    ['/docs/a.md', '/docs/a.md'],
+    ['guias/doc.md#s:1', 'guias/doc.md#s:1']
+  ];
+  for (const [raw, expected] of allowed) {
+    assert.equal(MarkdownVisualDiff.sanitizeUrl(raw), expected, `Debe permitir: ${raw}`);
+  }
+
+  const rendered = MarkdownVisualDiff.renderInlineMarkdown('[Click](\x01javascript:alert(1)) y [Ok](https://example.com)');
+  assert.ok(!rendered.toLowerCase().includes('javascript:'));
+  assert.ok(rendered.includes('href="#"'));
+  assert.ok(rendered.includes('href="https://example.com"'));
+});
+
+test('Seguridad CWE-400: Myers lineal completa entradas divergentes grandes sin agotar memoria e invariante exacto', () => {
+  function verifyDiffLinesReconstruction(aText, bText, ops) {
+    const aLines = aText === '' ? [] : aText.split('\n');
+    const bLines = bText === '' ? [] : bText.split('\n');
+    const recA = [];
+    const recB = [];
+    for (const op of ops) {
+      if (op.type === 'equal') {
+        recA.push(op.text);
+        recB.push(op.text);
+      } else if (op.type === 'delete') {
+        recA.push(op.text);
+      } else if (op.type === 'insert') {
+        recB.push(op.text);
+      }
+    }
+    assert.deepEqual(recA, aLines);
+    assert.deepEqual(recB, bLines);
+  }
+
+  function verifyRawReconstruction(aArr, bArr, ops) {
+    const recA = [];
+    const recB = [];
+    for (const op of ops) {
+      if (op.type === 'equal') {
+        assert.equal(aArr[op.aIndex], bArr[op.bIndex]);
+        recA.push(aArr[op.aIndex]);
+        recB.push(bArr[op.bIndex]);
+      } else if (op.type === 'delete') {
+        recA.push(aArr[op.aIndex]);
+      } else if (op.type === 'insert') {
+        recB.push(bArr[op.bIndex]);
+      }
+    }
+    assert.deepEqual(recA, aArr);
+    assert.deepEqual(recB, bArr);
+  }
+
+  // Edge cases & small/medium sequences
+  const pairs = [
+    ['x', 'y'],
+    ['x', 'y\nz'],
+    ['x\ny', 'z'],
+    ['a\nb\nc\nd\ne', 'b\nx\nd\ny'],
+    ['1\n2\n3\n4\n5\n6', '6\n5\n4\n3\n2\n1']
+  ];
+  for (const [a, b] of pairs) {
+    verifyDiffLinesReconstruction(a, b, DiffEngine.diffLines(a, b));
+    const aArr = a.split('\n');
+    const bArr = b.split('\n');
+    verifyRawReconstruction(aArr, bArr, DiffEngine._myersRaw(aArr, bArr, (x, y) => x === y));
+  }
+
+  // Adversarial 4,000 vs 4,000 completely divergent lines
+  const bigA = Array.from({ length: 4000 }, (_, i) => `LINE_A_${i}`).join('\n');
+  const bigB = Array.from({ length: 4000 }, (_, i) => `LINE_B_${i}`).join('\n');
+  const t0 = Date.now();
+  const lineOps = DiffEngine.diffLines(bigA, bigB);
+  const lineMs = Date.now() - t0;
+  assert.ok(lineMs < 250, `diffLines divergente 4000x4000 tardó ${lineMs}ms`);
+  verifyDiffLinesReconstruction(bigA, bigB, lineOps);
+
+  // Adversarial 4,000 vs 4,000 completely divergent word tokens
+  const wordsA = Array.from({ length: 4000 }, (_, i) => `wa${i}`).join(' ');
+  const wordsB = Array.from({ length: 4000 }, (_, i) => `wb${i}`).join(' ');
+  const t1 = Date.now();
+  const wd = DiffEngine.wordDiff(wordsA, wordsB);
+  const wordMs = Date.now() - t1;
+  assert.ok(wordMs < 250, `wordDiff divergente 4000x4000 tardó ${wordMs}ms`);
+  assert.equal(wd.oldParts.map((p) => p.text).join(''), wordsA);
+  assert.equal(wd.newParts.map((p) => p.text).join(''), wordsB);
+});

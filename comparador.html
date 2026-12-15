@@ -1935,7 +1935,8 @@
    * 1. DIFF ENGINE (Myers O(ND) + Word-Diff + Hunks + Split Rows)
    * ======================================================================== */
   var DiffEngine = (function () {
-    var MAX_D = 4000;
+    var MAX_D = 1500;
+    var MAX_MYERS_STEPS = 1200000;
 
     function normalizeLineEndings(str) {
       return String(str == null ? '' : str).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -1955,90 +1956,185 @@
       return line.trim().replace(/\s+/g, ' ');
     }
 
-    function myersRaw(a, b, eqFn) {
-      var n = a.length;
-      var m = b.length;
-      var max = n + m;
-      if (max === 0) return [];
-      if (max > MAX_D * 2) {
-        return fallbackSequenceDiff(a, b, eqFn);
-      }
+    // Linear-space Myers (divide-and-conquer middle snake) with bounded work/memory
+    function findMiddleSnake(a, aStart, aEnd, b, bStart, bEnd, eqFn, vf, vb, maxHalf, budget) {
+      var n = aEnd - aStart;
+      var m = bEnd - bStart;
+      var delta = n - m;
+      var odd = (delta & 1) !== 0;
+      var dMax = Math.min(Math.ceil((n + m) / 2), maxHalf);
+      var offset = dMax + 1;
 
-      var offset = max;
-      var v = new Int32Array(2 * max + 1);
-      v.fill(-1);
-      v[offset + 1] = 0;
-      var trace = [];
+      vf[offset + 1] = 0;
+      vb[offset + 1] = 0;
 
-      for (var d = 0; d <= Math.min(max, MAX_D); d++) {
-        var snapshot = new Int32Array(v);
-        trace.push(snapshot);
+      for (var d = 0; d <= dMax; d++) {
+        budget.steps += 2 * (d + 1);
+        if (budget.steps > MAX_MYERS_STEPS) return null;
+
         for (var k = -d; k <= d; k += 2) {
-          var idx = offset + k;
-          var x;
-          if (k === -d || (k !== d && v[idx - 1] < v[idx + 1])) {
-            x = v[idx + 1];
+          var xStart;
+          if (k === -d || (k !== d && vf[offset + k - 1] < vf[offset + k + 1])) {
+            xStart = vf[offset + k + 1];
           } else {
-            x = v[idx - 1] + 1;
+            xStart = vf[offset + k - 1] + 1;
           }
-          var y = x - k;
-          while (x < n && y < m && eqFn(a[x], b[y])) {
+          var yStart = xStart - k;
+          var x = xStart;
+          var y = yStart;
+          while (x < n && y < m && eqFn(a[aStart + x], b[bStart + y])) {
             x++;
             y++;
           }
-          v[idx] = x;
-          if (x >= n && y >= m) {
-            return backtrackMyers(trace, a, b, offset);
+          vf[offset + k] = x;
+
+          if (odd && d >= 1) {
+            var c = delta - k;
+            if (c >= -(d - 1) && c <= (d - 1) &&
+                xStart >= 0 && yStart >= 0 && x <= n && y <= m &&
+                x + vb[offset + c] >= n) {
+              return { xStart: xStart, yStart: yStart, xEnd: x, yEnd: y };
+            }
+          }
+        }
+
+        for (var bc = -d; bc <= d; bc += 2) {
+          var uStart;
+          if (bc === -d || (bc !== d && vb[offset + bc - 1] < vb[offset + bc + 1])) {
+            uStart = vb[offset + bc + 1];
+          } else {
+            uStart = vb[offset + bc - 1] + 1;
+          }
+          var vStart = uStart - bc;
+          var u = uStart;
+          var v = vStart;
+          while (u < n && v < m && eqFn(a[aEnd - 1 - u], b[bEnd - 1 - v])) {
+            u++;
+            v++;
+          }
+          vb[offset + bc] = u;
+
+          if (!odd) {
+            var fk = delta - bc;
+            if (fk >= -d && fk <= d &&
+                uStart >= 0 && vStart >= 0 && u <= n && v <= m &&
+                vf[offset + fk] + u >= n) {
+              return {
+                xStart: n - u,
+                yStart: m - v,
+                xEnd: n - uStart,
+                yEnd: m - vStart
+              };
+            }
           }
         }
       }
-      return fallbackSequenceDiff(a, b, eqFn);
+
+      return null;
     }
 
-    function backtrackMyers(trace, a, b, offset) {
-      var x = a.length;
-      var y = b.length;
-      var edits = [];
+    function appendFallbackRange(a, aStart, aEnd, b, bStart, bEnd, eqFn, out) {
+      var subA = a.slice(aStart, aEnd);
+      var subB = b.slice(bStart, bEnd);
+      var fb = fallbackSequenceDiff(subA, subB, eqFn);
+      for (var f = 0; f < fb.length; f++) {
+        var op = fb[f];
+        out.push({
+          type: op.type,
+          aIndex: op.aIndex !== -1 ? aStart + op.aIndex : -1,
+          bIndex: op.bIndex !== -1 ? bStart + op.bIndex : -1
+        });
+      }
+    }
 
-      for (var d = trace.length - 1; d >= 0; d--) {
-        var v = trace[d];
-        var k = x - y;
-        var prevK;
-        if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) {
-          prevK = k + 1;
+    function myersDivide(a, aStart, aEnd, b, bStart, bEnd, eqFn, vf, vb, maxHalf, budget, out) {
+      while (aStart < aEnd && bStart < bEnd && eqFn(a[aStart], b[bStart])) {
+        out.push({ type: 'equal', aIndex: aStart, bIndex: bStart });
+        aStart++;
+        bStart++;
+      }
+      var suffixCount = 0;
+      while (aStart < aEnd && bStart < bEnd && eqFn(a[aEnd - 1], b[bEnd - 1])) {
+        aEnd--;
+        bEnd--;
+        suffixCount++;
+      }
+
+      var n = aEnd - aStart;
+      var m = bEnd - bStart;
+      if (n === 0) {
+        for (var j = bStart; j < bEnd; j++) {
+          out.push({ type: 'insert', aIndex: -1, bIndex: j });
+        }
+      } else if (m === 0) {
+        for (var i = aStart; i < aEnd; i++) {
+          out.push({ type: 'delete', aIndex: i, bIndex: -1 });
+        }
+      } else {
+        var snake = findMiddleSnake(a, aStart, aEnd, b, bStart, bEnd, eqFn, vf, vb, maxHalf, budget);
+        if (!snake || (snake.xStart === n && snake.yStart === m) || (snake.xEnd === 0 && snake.yEnd === 0)) {
+          appendFallbackRange(a, aStart, aEnd, b, bStart, bEnd, eqFn, out);
         } else {
-          prevK = k - 1;
-        }
-        var prevX = v[offset + prevK];
-        var prevY = prevX - prevK;
-
-        while (x > prevX && y > prevY) {
-          x--;
-          y--;
-          edits.push({ type: 'equal', aIndex: x, bIndex: y });
-        }
-        if (d > 0) {
-          if (x === prevX) {
-            y--;
-            edits.push({ type: 'insert', aIndex: -1, bIndex: y });
-          } else {
-            x--;
-            edits.push({ type: 'delete', aIndex: x, bIndex: -1 });
+          myersDivide(a, aStart, aStart + snake.xStart, b, bStart, bStart + snake.yStart, eqFn, vf, vb, maxHalf, budget, out);
+          for (var s = 0; s < snake.xEnd - snake.xStart; s++) {
+            out.push({ type: 'equal', aIndex: aStart + snake.xStart + s, bIndex: bStart + snake.yStart + s });
           }
+          myersDivide(a, aStart + snake.xEnd, aEnd, b, bStart + snake.yEnd, bEnd, eqFn, vf, vb, maxHalf, budget, out);
         }
       }
-      edits.reverse();
-      return edits;
+
+      for (var k = 0; k < suffixCount; k++) {
+        out.push({ type: 'equal', aIndex: aEnd + k, bIndex: bEnd + k });
+      }
+    }
+
+    function myersRaw(a, b, eqFn) {
+      var n = a.length;
+      var m = b.length;
+      if (n === 0 && m === 0) return [];
+
+      var out = [];
+      var prefix = 0;
+      while (prefix < n && prefix < m && eqFn(a[prefix], b[prefix])) {
+        out.push({ type: 'equal', aIndex: prefix, bIndex: prefix });
+        prefix++;
+      }
+
+      var aEnd = n;
+      var bEnd = m;
+      var suffixCount = 0;
+      while (aEnd > prefix && bEnd > prefix && eqFn(a[aEnd - 1], b[bEnd - 1])) {
+        aEnd--;
+        bEnd--;
+        suffixCount++;
+      }
+
+      var remA = aEnd - prefix;
+      var remB = bEnd - prefix;
+      if (remA === 0) {
+        for (var j = prefix; j < bEnd; j++) {
+          out.push({ type: 'insert', aIndex: -1, bIndex: j });
+        }
+      } else if (remB === 0) {
+        for (var i = prefix; i < aEnd; i++) {
+          out.push({ type: 'delete', aIndex: i, bIndex: -1 });
+        }
+      } else {
+        var maxHalf = Math.min(Math.ceil((remA + remB) / 2), MAX_D);
+        var bufLen = 2 * maxHalf + 3;
+        var vf = new Int32Array(bufLen);
+        var vb = new Int32Array(bufLen);
+        myersDivide(a, prefix, aEnd, b, prefix, bEnd, eqFn, vf, vb, maxHalf, { steps: 0 }, out);
+      }
+
+      for (var k = 0; k < suffixCount; k++) {
+        out.push({ type: 'equal', aIndex: aEnd + k, bIndex: bEnd + k });
+      }
+      return out;
     }
 
     // Safe fallback for gigantic divergent files exceeding MAX_D
     function fallbackSequenceDiff(a, b, eqFn) {
-      var bBuckets = Object.create(null);
-      for (var j = 0; j < b.length; j++) {
-        var key = String(b[j]);
-        if (!bBuckets[key]) bBuckets[key] = [];
-        bBuckets[key].push(j);
-      }
       var ops = [];
       var ai = 0;
       var bi = 0;
@@ -2654,14 +2750,20 @@
     }
 
     function sanitizeUrl(url) {
-      var trimmed = String(url == null ? '' : url).trim();
-      if (!trimmed) return '#';
-      var lower = trimmed.toLowerCase();
-      if (lower.indexOf('javascript:') === 0 || lower.indexOf('vbscript:') === 0 || lower.indexOf('data:') === 0) {
+      var cleaned = String(url == null ? '' : url).replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+      if (!cleaned) return '#';
+      if (/^(https?:|mailto:)/i.test(cleaned)) {
+        return escapeHtml(cleaned);
+      }
+      if (/^\\/.test(cleaned) || /^\/\//.test(cleaned)) {
         return '#';
       }
-      if (/^(https?:|mailto:|#|\/|\.)/i.test(trimmed) || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-        return escapeHtml(trimmed);
+      if (/^(#|\/|\.\.?\/)/.test(cleaned)) {
+        return escapeHtml(cleaned);
+      }
+      var schemePart = cleaned.split(/[/?#]/)[0];
+      if (schemePart.indexOf(':') === -1) {
+        return escapeHtml(cleaned);
       }
       return '#';
     }
@@ -2703,7 +2805,7 @@
     }
 
     function resolveImageSrc(rawSrc, renderCtx) {
-      var trimmed = String(rawSrc == null ? '' : rawSrc).trim();
+      var trimmed = String(rawSrc == null ? '' : rawSrc).replace(/[\u0000-\u001f\u007f]+/g, '').trim();
       if (!trimmed) return { found: false, src: null, resolvedPath: '', isExternal: false };
       var lower = trimmed.toLowerCase();
       if (lower.indexOf('javascript:') === 0 || lower.indexOf('vbscript:') === 0) {
@@ -4719,6 +4821,9 @@
 
     function csvCell(val) {
       var s = String(val == null ? '' : val);
+      if (typeof val !== 'number' && /(?:^[\t\r\n]|^[\s\u0000-\u001f]*[=+\-@])/.test(s)) {
+        s = "'" + s;
+      }
       return '"' + s.replace(/"/g, '""') + '"';
     }
 
