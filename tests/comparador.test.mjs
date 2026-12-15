@@ -1455,3 +1455,126 @@ test('Fase 1: build sincronizado con src/, atajo Ctrl+S y lanzador macOS', async
   assert.ok(rawHtml.includes('Reintentar guardado en carpeta'));
   assert.ok(fs.existsSync(path.join(PROJECT_DIR, 'abrir_comparador.command')));
 });
+
+test('Fase 2: renderInlineWordDiff preserva formato inline y bloquea XSS', () => {
+  const res = MarkdownVisualDiff.renderInlineWordDiff(
+    'Enviar con **10 días** y [guía](https://a.com) más `token` <script>bad()</script>',
+    'Enviar con **15 días** y [guía](https://a.com) más `token` <script>bad()</script>'
+  );
+  assert.ok(res.html.includes('<strong>'), 'Debe conservar negrita');
+  assert.ok(res.html.includes('<code>token</code>'), 'Debe conservar código inline');
+  assert.ok(res.html.includes('href="https://a.com"'), 'Debe conservar enlaces seguros');
+  assert.ok(res.html.includes('<del class="md-del"><strong>10</strong></del>'));
+  assert.ok(res.html.includes('<ins class="md-ins"><strong>15</strong></ins>'));
+  assert.ok(!res.html.includes('<script>'), 'Debe escapar etiquetas script');
+
+  const xssLink = MarkdownVisualDiff.renderInlineWordDiff('Ver [x](javascript:alert(1))', 'Ver [y](javascript:alert(1))');
+  assert.ok(!xssLink.html.toLowerCase().includes('javascript:'));
+});
+
+test('Fase 2: frontmatter YAML, callouts GitHub, listas anidadas/multilínea y diff de código', () => {
+  const oldMd = [
+    '---',
+    'title: Política v1',
+    'owner: RRHH',
+    '---',
+    '',
+    '> [!NOTE]',
+    '> Plazo estándar de 10 días.',
+    '',
+    '- Nivel 1',
+    '  continuación del nivel 1',
+    '  - Nivel 2 antiguo',
+    '',
+    '```js',
+    'const a = 1;',
+    'const b = 2;',
+    '```'
+  ].join('\n');
+
+  const newMd = [
+    '---',
+    'title: Política v2',
+    'owner: RRHH',
+    'status: aprobado',
+    '---',
+    '',
+    '> [!NOTE]',
+    '> Plazo estándar de 15 días.',
+    '',
+    '- Nivel 1',
+    '  continuación del nivel 1',
+    '  - Nivel 2 actualizado',
+    '',
+    '```js',
+    'const a = 1;',
+    'const b = 3;',
+    '```'
+  ].join('\n');
+
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(oldMd, newMd);
+  assert.equal(blocks[0].type, 'frontmatter');
+  assert.equal(blocks[0].status, 'modified');
+  assert.ok(blocks[0].html.includes('md-frontmatter') && blocks[0].html.includes('tbl-row-add'));
+
+  const calloutBlk = blocks.find((b) => b.type === 'blockquote');
+  assert.ok(calloutBlk && calloutBlk.html.includes('md-callout-note') && calloutBlk.html.includes('Nota'));
+
+  const listBlk = blocks.find((b) => b.type === 'list');
+  assert.ok(listBlk && listBlk.html.includes('continuación del nivel 1'));
+  assert.ok(listBlk.html.indexOf('<ul>', listBlk.html.indexOf('<ul>') + 4) !== -1, 'Debe renderizar lista anidada');
+
+  const codeBlk = blocks.find((b) => b.type === 'code');
+  assert.ok(codeBlk && codeBlk.html.includes('md-code-lang') && codeBlk.html.includes('js'));
+  assert.ok(codeBlk.html.includes('md-code-diff') && codeBlk.html.includes('is-del') && codeBlk.html.includes('is-add'));
+  assert.ok(codeBlk.cleanHtml && !codeBlk.cleanHtml.includes('md-code-diff'));
+});
+
+test('Fase 2: classifyFlexibleEntries (borrador v1), buildPairFromTwoFiles y extractToc', () => {
+  const draft = FolderLoader.classifyFlexibleEntries([
+    { relativePath: 'specs/plan-ia.md', text: '# Plan\n\n## Paso 1\n\nTexto\n\n## Paso 2\n\nMás texto' },
+    { relativePath: 'specs/comparador.html', text: '<html></html>' }
+  ]);
+  assert.equal(draft.mode, 'draft');
+  assert.equal(draft.afterMap['plan-ia.md'], '# Plan\n\n## Paso 1\n\nTexto\n\n## Paso 2\n\nMás texto');
+  assert.equal(draft.afterMap['comparador.html'], undefined);
+
+  const pair = FolderLoader.buildPairFromTwoFiles(
+    { name: 'v1.md', text: '# Hola\n\nMundo' },
+    { name: 'v2.md', text: '# Hola\n\nMundo 2' }
+  );
+  assert.equal(pair.mode, 'two-files');
+  assert.equal(pair.beforeMap['v2.md'], '# Hola\n\nMundo');
+  assert.equal(pair.afterMap['v2.md'], '# Hola\n\nMundo 2');
+
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks('# Tit\n\n## Sec A\n\nUno\n\n## Sec B\n\nDos', '# Tit\n\n## Sec A\n\nUno editado\n\n## Sec B\n\nDos');
+  const secABlock = blocks.find((b) => b.excerpt.includes('Uno editado'));
+  const toc = MarkdownVisualDiff.extractToc(blocks, {
+    [secABlock.blockIndex]: [{ id: 'c1', category: 'blocker' }]
+  }, () => false);
+  assert.equal(toc.length, 3);
+  assert.equal(toc[1].text, 'Sec A');
+  assert.equal(toc[1].hasChanges, true);
+  assert.equal(toc[1].blockers, 1);
+  assert.equal(toc[2].hasChanges, false);
+});
+
+test('Fase 2: detección de archivos renombrados/movidos sin falsos positivos en muestra', () => {
+  const docText = Array.from({ length: 10 }, (_, i) => `Cláusula ${i + 1}: obligación de cumplimiento y revisión anual del servicio.`).join('\n');
+  const beforeMap = {
+    'politica-vieja.md': docText,
+    'otro-borrado.md': 'Texto breve totalmente distinto sobre impresoras de oficina.'
+  };
+  const afterMap = {
+    'docs/politica-nueva.md': docText + '\nCláusula 11: anexo.',
+    'docs/nuevo-manual.md': 'Manual completamente nuevo acerca de acceso VPN corporativo.'
+  };
+  const cmp = FolderLoader.computeComparison(beforeMap, afterMap);
+  const renamed = cmp.files.find((f) => f.status === 'renamed');
+  assert.ok(renamed, 'Debe detectar politica-vieja.md -> docs/politica-nueva.md como renombrado');
+  assert.equal(renamed.oldPath, 'politica-vieja.md');
+  assert.equal(renamed.path, 'docs/politica-nueva.md');
+  assert.equal(cmp.stats.renamedFiles, 1);
+  assert.equal(cmp.files.find((f) => f.path === 'otro-borrado.md').status, 'deleted');
+  assert.equal(cmp.files.find((f) => f.path === 'docs/nuevo-manual.md').status, 'added');
+});

@@ -195,10 +195,167 @@
       };
     }
 
+    function classifyFlexibleEntries(entries) {
+      var bundle = classifyBundleEntries(entries);
+      if (bundle.hasBeforeFolder || bundle.hasAfterFolder) {
+        return Object.assign({}, bundle, { mode: 'bundle' });
+      }
+
+      var cleaned = [];
+      for (var i = 0; i < (entries || []).length; i++) {
+        var e = entries[i];
+        var p = normalizePath(e.relativePath);
+        if (!p || isIgnoredPath(p)) continue;
+        cleaned.push({
+          relativePath: p,
+          text: e.text,
+          isAsset: Boolean(e.isAsset),
+          dataUrl: e.dataUrl || null
+        });
+      }
+
+      var rootName = '';
+      if (cleaned.length > 0) {
+        var firstParts = cleaned[0].relativePath.split('/');
+        if (firstParts.length > 1) {
+          var cand = firstParts[0];
+          if (cleaned.every(function (item) { return item.relativePath.indexOf(cand + '/') === 0; })) {
+            rootName = cand;
+            cleaned = cleaned.map(function (item) {
+              return {
+                relativePath: item.relativePath.slice(cand.length + 1),
+                text: item.text,
+                isAsset: item.isAsset,
+                dataUrl: item.dataUrl
+              };
+            });
+          }
+        }
+      }
+
+      var afterMap = Object.create(null);
+      var afterAssets = Object.create(null);
+      var sharedAssets = Object.create(null);
+      var feedbackJsonEntries = [];
+      var feedbackFolderName = null;
+
+      for (var k = 0; k < cleaned.length; k++) {
+        var item = cleaned[k];
+        var rel = item.relativePath;
+        if (!rel) continue;
+        var lowerRel = rel.toLowerCase();
+        if (lowerRel === 'comparador.html' || /^informe_cambios_.*\.html$/i.test(lowerRel) || /^abrir_comparador\./i.test(lowerRel)) {
+          continue;
+        }
+        var slashIdx = rel.indexOf('/');
+        if (slashIdx !== -1) {
+          var topFolder = rel.slice(0, slashIdx);
+          var restPath = rel.slice(slashIdx + 1);
+          if (FEEDBACK_ALIASES.indexOf(stripAccents(topFolder)) !== -1 && restPath) {
+            feedbackFolderName = topFolder;
+            if (/\.json$/i.test(restPath) && !isBinaryContent(item.text)) {
+              feedbackJsonEntries.push({ filename: restPath, rawText: item.text });
+            }
+            continue;
+          }
+        }
+        if (item.isAsset && item.dataUrl) {
+          afterAssets[rel] = item.dataUrl;
+          sharedAssets[rel] = item.dataUrl;
+        } else if (!isBinaryContent(item.text) && isSupportedTextFile(rel)) {
+          afterMap[rel] = item.text;
+        }
+      }
+
+      var hasDraftFiles = Object.keys(afterMap).length > 0;
+      return {
+        mode: 'draft',
+        rootName: rootName || (Object.keys(afterMap).length === 1 ? Object.keys(afterMap)[0] : 'Borrador'),
+        beforeLabel: 'vacío',
+        afterLabel: rootName || 'borrador',
+        feedbackFolderName: feedbackFolderName,
+        beforeMap: Object.create(null),
+        afterMap: afterMap,
+        beforeAssets: Object.create(null),
+        afterAssets: afterAssets,
+        sharedAssets: sharedAssets,
+        feedbackJsonEntries: feedbackJsonEntries,
+        hasBeforeFolder: false,
+        hasAfterFolder: hasDraftFiles
+      };
+    }
+
+    function buildPairFromTwoFiles(fileA, fileB) {
+      var aName = normalizePath((fileA && fileA.name) || 'antes.md');
+      var bName = normalizePath((fileB && fileB.name) || 'despues.md');
+      var canonicalPath = bName || aName;
+      var beforeMap = Object.create(null);
+      var afterMap = Object.create(null);
+      beforeMap[canonicalPath] = String((fileA && fileA.text) || '');
+      afterMap[canonicalPath] = String((fileB && fileB.text) || '');
+      return {
+        mode: 'two-files',
+        rootName: aName === bName ? canonicalPath : (aName + ' → ' + bName),
+        beforeLabel: aName,
+        afterLabel: bName,
+        feedbackFolderName: null,
+        beforeMap: beforeMap,
+        afterMap: afterMap,
+        beforeAssets: Object.create(null),
+        afterAssets: Object.create(null),
+        sharedAssets: Object.create(null),
+        feedbackJsonEntries: [],
+        hasBeforeFolder: true,
+        hasAfterFolder: true
+      };
+    }
+
+    function computeTextSimilarity(aText, bText) {
+      var aTrim = String(aText || '').trim();
+      var bTrim = String(bText || '').trim();
+      if (!aTrim && !bTrim) return 1;
+      if (!aTrim || !bTrim) return 0;
+      if (aTrim === bTrim) return 1;
+      var aSample = aTrim.slice(0, 12000);
+      var bSample = bTrim.slice(0, 12000);
+      var minLen = Math.min(aSample.length, bSample.length);
+      var maxLen = Math.max(aSample.length, bSample.length);
+      if (maxLen > 0 && (minLen / maxLen) < 0.35) return 0;
+      return DiffEngine.wordDiff(aSample, bSample).similarity;
+    }
+
+    function buildFileRecord(path, status, oldText, newText, ignoreWhitespace, contextLines, extra) {
+      var ops = DiffEngine.diffLines(oldText, newText, { ignoreWhitespace: ignoreWhitespace });
+      var annotatedOps = DiffEngine.annotateWordDiffs(ops);
+      var additions = 0;
+      var deletions = 0;
+      for (var j = 0; j < annotatedOps.length; j++) {
+        if (annotatedOps[j].type === 'insert') additions++;
+        else if (annotatedOps[j].type === 'delete') deletions++;
+      }
+      var splitRows = DiffEngine.buildSplitRows(annotatedOps);
+      var rec = {
+        path: path,
+        isMarkdown: isMarkdownFile(path),
+        status: status,
+        oldText: oldText,
+        newText: newText,
+        additions: additions,
+        deletions: deletions,
+        ops: annotatedOps,
+        hunks: DiffEngine.buildHunks(annotatedOps, contextLines),
+        splitRows: splitRows,
+        splitHunks: DiffEngine.buildSplitHunks(splitRows, contextLines)
+      };
+      if (extra) Object.assign(rec, extra);
+      return rec;
+    }
+
     function computeComparison(beforeMap, afterMap, options) {
       var opts = options || {};
       var includeNonMd = !!opts.includeNonMd;
       var ignoreWhitespace = !!opts.ignoreWhitespace;
+      var detectRenames = opts.detectRenames !== false;
       var contextLines = typeof opts.contextLines === 'number' ? opts.contextLines : 3;
 
       var allPathsSet = Object.create(null);
@@ -210,10 +367,13 @@
       }).sort(function (a, b) { return a.localeCompare(b, 'es'); });
 
       var files = [];
+      var deletedCandidates = [];
+      var addedCandidates = [];
       var stats = {
         totalFiles: 0,
         changedFiles: 0,
         modifiedFiles: 0,
+        renamedFiles: 0,
         addedFiles: 0,
         deletedFiles: 0,
         unchangedFiles: 0,
@@ -225,55 +385,92 @@
         var path = paths[i];
         var inBefore = Object.prototype.hasOwnProperty.call(beforeMap || {}, path);
         var inAfter = Object.prototype.hasOwnProperty.call(afterMap || {}, path);
-        var oldText = inBefore ? beforeMap[path] : '';
-        var newText = inAfter ? afterMap[path] : '';
-
-        var ops = DiffEngine.diffLines(oldText, newText, { ignoreWhitespace: ignoreWhitespace });
-        var annotatedOps = DiffEngine.annotateWordDiffs(ops);
-        var additions = 0;
-        var deletions = 0;
-        for (var j = 0; j < annotatedOps.length; j++) {
-          if (annotatedOps[j].type === 'insert') additions++;
-          else if (annotatedOps[j].type === 'delete') deletions++;
-        }
-
-        var status;
         if (!inBefore && inAfter) {
-          status = 'added';
-          stats.addedFiles++;
-          stats.changedFiles++;
-        } else if (inBefore && !inAfter) {
-          status = 'deleted';
-          stats.deletedFiles++;
-          stats.changedFiles++;
-        } else if (additions > 0 || deletions > 0) {
-          status = 'modified';
+          addedCandidates.push(path);
+          continue;
+        }
+        if (inBefore && !inAfter) {
+          deletedCandidates.push(path);
+          continue;
+        }
+        var oldText = beforeMap[path];
+        var newText = afterMap[path];
+        var rec = buildFileRecord(path, 'unchanged', oldText, newText, ignoreWhitespace, contextLines);
+        if (rec.additions > 0 || rec.deletions > 0) {
+          rec.status = 'modified';
           stats.modifiedFiles++;
           stats.changedFiles++;
         } else {
-          status = 'unchanged';
           stats.unchangedFiles++;
         }
-
         stats.totalFiles++;
-        stats.totalAdditions += additions;
-        stats.totalDeletions += deletions;
-
-        var splitRows = DiffEngine.buildSplitRows(annotatedOps);
-        files.push({
-          path: path,
-          isMarkdown: isMarkdownFile(path),
-          status: status,
-          oldText: oldText,
-          newText: newText,
-          additions: additions,
-          deletions: deletions,
-          ops: annotatedOps,
-          hunks: DiffEngine.buildHunks(annotatedOps, contextLines),
-          splitRows: splitRows,
-          splitHunks: DiffEngine.buildSplitHunks(splitRows, contextLines)
-        });
+        stats.totalAdditions += rec.additions;
+        stats.totalDeletions += rec.deletions;
+        files.push(rec);
       }
+
+      var usedDel = new Set();
+      var usedAdd = new Set();
+      if (detectRenames && deletedCandidates.length > 0 && addedCandidates.length > 0) {
+        var pairScores = [];
+        for (var di = 0; di < deletedCandidates.length; di++) {
+          var dPath = deletedCandidates[di];
+          for (var ai = 0; ai < addedCandidates.length; ai++) {
+            var aPath = addedCandidates[ai];
+            if (isMarkdownFile(dPath) !== isMarkdownFile(aPath)) continue;
+            var sim = computeTextSimilarity(beforeMap[dPath], afterMap[aPath]);
+            if (sim >= 0.60) {
+              pairScores.push({ dPath: dPath, aPath: aPath, sim: sim });
+            }
+          }
+        }
+        pairScores.sort(function (x, y) { return y.sim - x.sim; });
+        for (var pi = 0; pi < pairScores.length; pi++) {
+          var cand = pairScores[pi];
+          if (usedDel.has(cand.dPath) || usedAdd.has(cand.aPath)) continue;
+          usedDel.add(cand.dPath);
+          usedAdd.add(cand.aPath);
+          var renRec = buildFileRecord(
+            cand.aPath,
+            'renamed',
+            beforeMap[cand.dPath],
+            afterMap[cand.aPath],
+            ignoreWhitespace,
+            contextLines,
+            { oldPath: cand.dPath, similarity: cand.sim }
+          );
+          stats.renamedFiles++;
+          stats.changedFiles++;
+          stats.totalFiles++;
+          stats.totalAdditions += renRec.additions;
+          stats.totalDeletions += renRec.deletions;
+          files.push(renRec);
+        }
+      }
+
+      for (var d2 = 0; d2 < deletedCandidates.length; d2++) {
+        var dp = deletedCandidates[d2];
+        if (usedDel.has(dp)) continue;
+        var delRec = buildFileRecord(dp, 'deleted', beforeMap[dp], '', ignoreWhitespace, contextLines);
+        stats.deletedFiles++;
+        stats.changedFiles++;
+        stats.totalFiles++;
+        stats.totalDeletions += delRec.deletions;
+        files.push(delRec);
+      }
+
+      for (var a2 = 0; a2 < addedCandidates.length; a2++) {
+        var ap = addedCandidates[a2];
+        if (usedAdd.has(ap)) continue;
+        var addRec = buildFileRecord(ap, 'added', '', afterMap[ap], ignoreWhitespace, contextLines);
+        stats.addedFiles++;
+        stats.changedFiles++;
+        stats.totalFiles++;
+        stats.totalAdditions += addRec.additions;
+        files.push(addRec);
+      }
+
+      files.sort(function (a, b) { return a.path.localeCompare(b.path, 'es'); });
 
       return { files: files, stats: stats };
     }
@@ -462,6 +659,8 @@
       isImageFile: isImageFile,
       isSupportedTextFile: isSupportedTextFile,
       classifyBundleEntries: classifyBundleEntries,
+      classifyFlexibleEntries: classifyFlexibleEntries,
+      buildPairFromTwoFiles: buildPairFromTwoFiles,
       computeComparison: computeComparison,
       searchContent: searchContent,
       readFromDirectoryHandle: readFromDirectoryHandle,

@@ -25,6 +25,9 @@
       comparison: null,
       activePath: null,
       viewMode: 'visual', // 'visual' | 'split' | 'unified'
+      visualMode: 'diff', // 'diff' | 'clean'
+      loadMode: 'bundle', // 'bundle' | 'draft' | 'two-files'
+      tocCollapsed: false,
       fullContext: true,
       ignoreWhitespace: false,
       includeNonMd: false,
@@ -46,8 +49,26 @@
       manualBeforeLabel: 'antes',
       manualAfterLabel: 'despues',
       manualFeedbackEntries: [],
-      activeChangeIndex: -1
+      twoFileBefore: null,
+      twoFileAfter: null,
+      activeChangeIndex: -1,
+      activeCommentAnchorIndex: -1
     };
+
+    function getCommentsForComparisonFile(file, extraOpts) {
+      if (!file) return [];
+      var o = Object.assign({}, extraOpts || {}, { file: file.path });
+      var list = feedbackMgr.getComments(o);
+      if (file.oldPath && file.oldPath !== file.path) {
+        var oldList = feedbackMgr.getComments(Object.assign({}, extraOpts || {}, { file: file.oldPath }));
+        var seen = Object.create(null);
+        for (var i = 0; i < list.length; i++) seen[list[i].id] = true;
+        for (var j = 0; j < oldList.length; j++) {
+          if (!seen[oldList[j].id]) list.push(oldList[j]);
+        }
+      }
+      return list;
+    }
 
     function syncAutoRefreshUI(st) {
       var ctrlEl = $('auto-refresh-control');
@@ -300,6 +321,7 @@
           : (appState.comparison.files[0] ? appState.comparison.files[0].path : null);
       }
       appState.activeChangeIndex = -1;
+      appState.activeCommentAnchorIndex = -1;
 
       renderSidebar();
       renderActiveFile();
@@ -307,14 +329,9 @@
       syncDirtyUI();
     }
 
-    function loadBundleEntries(entries, dirHandle) {
-      var bundle = FolderLoader.classifyBundleEntries(entries);
-      if (!bundle.hasBeforeFolder && !bundle.hasAfterFolder) {
-        showToast('No se encontraron las subcarpetas "antes/" ni "despues/" dentro de la carpeta elegida.');
-        return false;
-      }
-
+    function activateLoadedData(bundle, dirHandle) {
       appState.rootDirHandle = dirHandle || null;
+      appState.loadMode = bundle.mode || 'bundle';
       appState.rootName = bundle.rootName;
       appState.beforeMap = bundle.beforeMap;
       appState.afterMap = bundle.afterMap;
@@ -331,7 +348,7 @@
 
       feedbackMgr.setStorageKey(FeedbackManager.computeScopeKey(bundle.rootName, bundle.beforeMap, bundle.afterMap));
       feedbackMgr.clearAll();
-      if (bundle.feedbackJsonEntries.length > 0) {
+      if (bundle.feedbackJsonEntries && bundle.feedbackJsonEntries.length > 0) {
         var payloads = bundle.feedbackJsonEntries.map(function (it) {
           return { filename: it.filename, data: it.rawText };
         });
@@ -344,6 +361,7 @@
       $('landing-view').classList.add('hidden');
       $('workspace-view').classList.remove('hidden');
       $('snapshot-banner').classList.add('hidden');
+      $('draft-mode-pill').classList.toggle('hidden', appState.loadMode !== 'draft');
       $('topbar-title').textContent = bundle.rootName || 'Comparador Markdown';
       $('btn-reload-feedback').classList.toggle('hidden', !appState.rootDirHandle);
 
@@ -358,6 +376,18 @@
         });
       }
       return true;
+    }
+
+    function loadBundleEntries(entries, dirHandle) {
+      var bundle = FolderLoader.classifyFlexibleEntries(entries);
+      if (!bundle.hasBeforeFolder && !bundle.hasAfterFolder) {
+        showToast('No se encontraron documentos compatibles ni subcarpetas "antes/" / "despues/".');
+        return false;
+      }
+      if (bundle.mode === 'draft') {
+        showToast('Modo borrador v1 activo (' + Object.keys(bundle.afterMap).length + ' archivo/s).');
+      }
+      return activateLoadedData(bundle, dirHandle);
     }
 
     // Handle single folder selection
@@ -428,6 +458,16 @@
         }
       }
       if (dataTransfer.files && dataTransfer.files.length > 0) {
+        if (dataTransfer.files.length === 2 && !dataTransfer.files[0].webkitRelativePath && !dataTransfer.files[1].webkitRelativePath) {
+          var fA = dataTransfer.files[0];
+          var fB = dataTransfer.files[1];
+          if (FolderLoader.isSupportedTextFile(fA.name) && FolderLoader.isSupportedTextFile(fB.name)) {
+            var txtA = await fA.text();
+            var txtB = await fB.text();
+            activateLoadedData(FolderLoader.buildPairFromTwoFiles({ name: fA.name, text: txtA }, { name: fB.name, text: txtB }), null);
+            return;
+          }
+        }
         var fEntries = await FolderLoader.readFromFileList(dataTransfer.files, false);
         loadBundleEntries(fEntries, null);
       }
@@ -437,14 +477,15 @@
       if (!appState.comparison) return [];
       var q = appState.searchQuery.trim().toLowerCase();
       return appState.comparison.files.filter(function (f) {
-        if (q && f.path.toLowerCase().indexOf(q) === -1) return false;
+        var matchesQ = !q || f.path.toLowerCase().indexOf(q) !== -1 || (f.oldPath && f.oldPath.toLowerCase().indexOf(q) !== -1);
+        if (!matchesQ) return false;
         if (appState.filterStatus === 'changed') return f.status !== 'unchanged';
-        if (appState.filterStatus === 'modified') return f.status === 'modified';
+        if (appState.filterStatus === 'modified') return f.status === 'modified' || f.status === 'renamed';
         if (appState.filterStatus === 'added') return f.status === 'added';
         if (appState.filterStatus === 'deleted') return f.status === 'deleted';
-        if (appState.filterStatus === 'has_comments') return feedbackMgr.getComments({ file: f.path, onlyRoot: true }).length > 0;
+        if (appState.filterStatus === 'has_comments') return getCommentsForComparisonFile(f, { onlyRoot: true }).length > 0;
         if (appState.filterStatus === 'has_blockers') {
-          return feedbackMgr.getComments({ file: f.path, onlyRoot: true, resolution: 'open' }).some(function (c) { return c.category === 'blocker'; });
+          return getCommentsForComparisonFile(f, { onlyRoot: true, resolution: 'open' }).some(function (c) { return c.category === 'blocker'; });
         }
         return true;
       });
@@ -491,8 +532,8 @@
         item.dataset.path = file.path;
 
         var badge = document.createElement('span');
-        var stMap = { modified: ['M', 'status-M'], added: ['A', 'status-A'], deleted: ['D', 'status-D'], unchanged: ['=', 'status-U'] };
-        var stInfo = stMap[file.status];
+        var stMap = { modified: ['M', 'status-M'], renamed: ['R', 'status-R'], added: ['A', 'status-A'], deleted: ['D', 'status-D'], unchanged: ['=', 'status-U'] };
+        var stInfo = stMap[file.status] || stMap.unchanged;
         badge.className = 'status-badge ' + stInfo[1];
         badge.textContent = stInfo[0];
 
@@ -512,8 +553,8 @@
 
         var nameSpan = document.createElement('span');
         nameSpan.className = 'file-name';
-        nameSpan.textContent = baseName;
-        nameSpan.title = file.path;
+        nameSpan.textContent = file.status === 'renamed' && file.oldPath ? (baseName + ' ⇄') : baseName;
+        nameSpan.title = file.status === 'renamed' && file.oldPath ? (file.oldPath + ' → ' + file.path) : file.path;
 
         var metrics = document.createElement('span');
         metrics.className = 'file-metrics';
@@ -529,7 +570,7 @@
           sDel.textContent = '-' + file.deletions;
           metrics.appendChild(sDel);
         }
-        var fileCommentsForBadge = feedbackMgr.getComments({ file: file.path, onlyRoot: true });
+        var fileCommentsForBadge = getCommentsForComparisonFile(file, { onlyRoot: true });
         var cCount = fileCommentsForBadge.length;
         if (cCount > 0) {
           var openFileComments = fileCommentsForBadge.filter(function (c) { return !feedbackMgr.isCommentResolved(c.id); });
@@ -550,6 +591,7 @@
             appState.activePath = p;
             appState.openComposer = null;
             appState.activeChangeIndex = -1;
+      appState.activeCommentAnchorIndex = -1;
             renderSidebar();
             renderActiveFile();
           };
@@ -1276,18 +1318,19 @@
       }
 
       header.classList.remove('hidden');
-      $('active-file-path').textContent = file.path;
+      $('active-file-path').textContent = (file.status === 'renamed' && file.oldPath) ? (file.oldPath + ' → ' + file.path) : file.path;
       $('active-add-count').textContent = '+' + file.additions;
       $('active-del-count').textContent = '-' + file.deletions;
       $('chk-file-reviewed').checked = feedbackMgr.isReviewed(file.path);
 
       var statusLabels = {
         modified: ['Modificado', 'pill-mod'],
+        renamed: ['Renombrado', 'pill-ren'],
         added: ['Añadido', 'pill-add'],
         deleted: ['Eliminado', 'pill-del'],
         unchanged: ['Sin cambios', 'pill-eq']
       };
-      var sInfo = statusLabels[file.status];
+      var sInfo = statusLabels[file.status] || statusLabels.unchanged;
       $('active-status-pill').textContent = sInfo[0];
       $('active-status-pill').className = 'pill ' + sInfo[1];
 
@@ -1305,7 +1348,7 @@
       }
 
       scroll.innerHTML = '';
-      var rootFileComments = feedbackMgr.getComments({ file: file.path, onlyRoot: true });
+      var rootFileComments = getCommentsForComparisonFile(file, { onlyRoot: true });
       var relocMap = CommentRelocator.relocateCommentsForFile(rootFileComments, file);
 
       // Build relocated view of comments (effective side & lineNumber for this round)
@@ -1367,6 +1410,8 @@
       }
 
       var effectiveMode = file.isMarkdown ? appState.viewMode : (appState.viewMode === 'visual' ? 'split' : appState.viewMode);
+      var subToggle = $('visual-submode-toggle');
+      if (subToggle) subToggle.classList.toggle('hidden', effectiveMode !== 'visual');
 
       if (effectiveMode === 'visual') {
         renderVisualMarkdownView(scroll, file, fileComments, relocMap);
@@ -1432,16 +1477,88 @@
         return;
       }
 
+      var isCleanMode = appState.visualMode === 'clean';
       var commentsByBlock = mapCommentsToBlocks(blocks, fileComments);
+      var tocEntries = MarkdownVisualDiff.extractToc(blocks, commentsByBlock, feedbackMgr.isCommentResolved);
+      if (tocEntries.length >= 2) {
+        var tocBox = document.createElement('div');
+        tocBox.className = 'md-toc-box';
+        var tocHead = document.createElement('div');
+        tocHead.className = 'md-toc-head';
+        var tocTitle = document.createElement('span');
+        tocTitle.textContent = '📑 Índice de secciones (' + tocEntries.length + ')';
+        var tocToggle = document.createElement('button');
+        tocToggle.type = 'button';
+        tocToggle.className = 'btn btn-sm';
+        tocToggle.textContent = appState.tocCollapsed ? 'Mostrar ▾' : 'Ocultar ▴';
+        tocToggle.addEventListener('click', function () {
+          appState.tocCollapsed = !appState.tocCollapsed;
+          renderActiveFilePreservingScroll();
+        });
+        tocHead.appendChild(tocTitle);
+        tocHead.appendChild(tocToggle);
+        tocBox.appendChild(tocHead);
+
+        if (!appState.tocCollapsed) {
+          var tocList = document.createElement('div');
+          tocList.className = 'md-toc-list';
+          tocEntries.forEach(function (entry) {
+            var itemBtn = document.createElement('button');
+            itemBtn.type = 'button';
+            itemBtn.className = 'md-toc-item';
+            itemBtn.style.paddingLeft = (6 + Math.max(0, entry.level - 1) * 14) + 'px';
+            var labelSpan = document.createElement('span');
+            labelSpan.textContent = entry.text;
+            var metaSpan = document.createElement('span');
+            metaSpan.className = 'md-toc-meta';
+            if (entry.hasChanges && !isCleanMode) {
+              var dot = document.createElement('span');
+              dot.className = 'md-toc-dot';
+              dot.title = 'Sección con cambios';
+              metaSpan.appendChild(dot);
+            }
+            if (entry.blockers > 0) {
+              var bdgB = document.createElement('span');
+              bdgB.className = 'comment-count-badge has-blocker';
+              bdgB.textContent = '🔴 ' + entry.blockers;
+              metaSpan.appendChild(bdgB);
+            } else if (entry.openComments > 0) {
+              var bdgC = document.createElement('span');
+              bdgC.className = 'comment-count-badge';
+              bdgC.textContent = '💬 ' + entry.openComments;
+              metaSpan.appendChild(bdgC);
+            }
+            itemBtn.appendChild(labelSpan);
+            itemBtn.appendChild(metaSpan);
+            itemBtn.addEventListener('click', function () {
+              if (!appState.fullContext) {
+                MarkdownVisualDiff.buildVisualHunks(blocks, 1).forEach(function (vh) {
+                  if (vh.type === 'collapsed' && vh.blocks.some(function (b) { return b.blockIndex === entry.blockIndex; })) {
+                    appState.expandedHunks.add(file.path + ':' + vh.id);
+                  }
+                });
+                renderActiveFile();
+              }
+              var targetEl = document.querySelector('#diff-scroll .md-block-content[data-block-index="' + entry.blockIndex + '"]');
+              if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
+            tocList.appendChild(itemBtn);
+          });
+          tocBox.appendChild(tocList);
+        }
+        container.appendChild(tocBox);
+      }
+
       var statusTag = { equal: '', modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado' };
       var items = appState.fullContext
         ? blocks.map(function (b) { return { type: 'block', block: b }; })
         : MarkdownVisualDiff.buildVisualHunks(blocks, 1);
 
       function appendVisualBlock(blk) {
+        if (isCleanMode && blk.status === 'deleted') return;
         var wrap = document.createElement('div');
         var cls = 'md-block-wrap';
-        if (blk.status !== 'equal') cls += ' blk-' + blk.status + ' change-anchor';
+        if (!isCleanMode && blk.status !== 'equal') cls += ' blk-' + blk.status + ' change-anchor';
         wrap.className = cls;
 
         var blkComments = commentsByBlock[blk.blockIndex] || [];
@@ -1462,7 +1579,7 @@
         toolbar.className = 'md-block-toolbar';
         var tagSpan = document.createElement('span');
         tagSpan.className = 'blk-tag';
-        tagSpan.textContent = statusTag[blk.status] ? (statusTag[blk.status] + ' · L' + blk.startLine) : ('L' + blk.startLine);
+        tagSpan.textContent = (!isCleanMode && statusTag[blk.status]) ? (statusTag[blk.status] + ' · L' + blk.startLine) : ('L' + blk.startLine);
 
         var rightBtns = document.createElement('div');
         rightBtns.className = 'blk-actions-right';
@@ -1490,8 +1607,8 @@
         content.setAttribute('data-block-side', blk.side);
         content.setAttribute('data-block-status', blk.status);
         content.setAttribute('data-line-range', blk.startLine + ':' + blk.endLine);
-        content.innerHTML = blk.html;
-        highlightQuotesInElement(content, blkComments, blk.status, function () {
+        content.innerHTML = isCleanMode ? (blk.cleanHtml || blk.html) : blk.html;
+        highlightQuotesInElement(content, blkComments, isCleanMode ? 'equal' : blk.status, function () {
           appState.expandedThreads.add(threadKey);
           renderActiveFilePreservingScroll();
         });
@@ -1880,7 +1997,8 @@
         var catInfo = FeedbackManager.CATEGORIES[c.category] || FeedbackManager.CATEGORIES.suggestion;
         var isRes = feedbackMgr.isCommentResolved(c.id);
         var replyCount = feedbackMgr.getReplies(c.id).length;
-        var targetF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === c.file; });
+        var targetF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === c.file || f.oldPath === c.file; });
+        var navPath = targetF ? targetF.path : c.file;
         var reloc = targetF ? CommentRelocator.relocateCommentForFile(c, targetF) : null;
         var effLine = (reloc && reloc.lineNumber) ? reloc.lineNumber : c.lineNumber;
         var effSide = (reloc && reloc.side) ? reloc.side : c.side;
@@ -1897,24 +2015,24 @@
             '<span style="font-size:11px;color:var(--text-subtle);">' + MarkdownVisualDiff.escapeHtml(c.author) + (replyCount ? ' · ' + replyCount + ' resp.' : '') + '</span>' +
           '</div>' +
           '<div style="font-family:var(--font-mono);font-size:12px;font-weight:600;margin-top:4px;">' +
-            MarkdownVisualDiff.escapeHtml(c.file) + (effLine ? ' : L' + effLine : '') +
+            MarkdownVisualDiff.escapeHtml(navPath) + (effLine ? ' : L' + effLine : '') +
           '</div>' +
           (c.excerpt ? '<div class="drawer-excerpt">' + MarkdownVisualDiff.escapeHtml(c.excerpt) + '</div>' : '') +
           '<div style="font-size:13px;margin-top:4px;">' + MarkdownVisualDiff.escapeHtml(c.text) + '</div>';
 
         item.addEventListener('click', function () {
-          appState.activePath = c.file;
+          appState.activePath = navPath;
           var effComment = Object.assign({}, c, { side: effSide, lineNumber: effLine });
-          var tKey = (reloc && reloc.status === 'outdated') ? ('outdated:' + c.file) : threadKeyForTarget(c.file, effComment);
+          var tKey = (reloc && reloc.status === 'outdated') ? ('outdated:' + navPath) : threadKeyForTarget(navPath, effComment);
           appState.expandedThreads.add(tKey);
           if (effLine) {
-            appState.expandedThreads.add('line:' + c.file + ':' + (effSide || 'after') + ':' + effLine);
+            appState.expandedThreads.add('line:' + navPath + ':' + (effSide || 'after') + ':' + effLine);
           }
           if (targetF) {
             if (!appState.fullContext) {
               targetF.hunks.forEach(function (h) {
                 if (h.type === 'collapsed' && h.ops.some(function (o) { return commentsForUnifiedOp([effComment], o).length > 0; })) {
-                  appState.expandedHunks.add(c.file + ':' + h.id);
+                  appState.expandedHunks.add(navPath + ':' + h.id);
                 }
               });
               targetF.splitHunks.forEach(function (h) {
@@ -1922,7 +2040,7 @@
                   return (r.left && commentsForLine([effComment], 'before', r.left.oldLine).length > 0) ||
                          (r.right && commentsForLine([effComment], 'after', r.right.newLine).length > 0);
                 })) {
-                  appState.expandedHunks.add(c.file + ':' + h.id);
+                  appState.expandedHunks.add(navPath + ':' + h.id);
                 }
               });
             }
@@ -1935,12 +2053,12 @@
               });
               var mapped = mapCommentsToBlocks(blks, [Object.assign({}, effComment, { _relocStatus: reloc ? reloc.status : 'exact' })]);
               Object.keys(mapped).forEach(function (bIdx) {
-                if (mapped[bIdx].length > 0) appState.expandedThreads.add('blk:' + c.file + ':' + bIdx);
+                if (mapped[bIdx].length > 0) appState.expandedThreads.add('blk:' + navPath + ':' + bIdx);
               });
               if (!appState.fullContext) {
                 MarkdownVisualDiff.buildVisualHunks(blks, 1).forEach(function (vh) {
                   if (vh.type === 'collapsed' && vh.blocks.some(function (b) { return mapped[b.blockIndex] && mapped[b.blockIndex].length > 0; })) {
-                    appState.expandedHunks.add(c.file + ':' + vh.id);
+                    appState.expandedHunks.add(navPath + ':' + vh.id);
                   }
                 });
               }
@@ -2097,6 +2215,85 @@
       anchors[appState.activeChangeIndex].scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
 
+    function navigateOpenComment(delta) {
+      if (!appState.comparison || !appState.activePath) return;
+      var file = appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+      if (!file) return;
+      var openList = getCommentsForComparisonFile(file, { onlyRoot: true, resolution: 'open' });
+      if (openList.length === 0) {
+        showToast('No hay comentarios pendientes en este archivo.');
+        return;
+      }
+      var relocMap = CommentRelocator.relocateCommentsForFile(openList, file);
+      var items = openList.map(function (c) {
+        var r = relocMap[c.id];
+        var effLine = (r && r.lineNumber) ? r.lineNumber : (c.lineNumber || 0);
+        var effSide = (r && r.side) ? r.side : c.side;
+        return {
+          comment: c,
+          reloc: r,
+          effLine: effLine,
+          effSide: effSide,
+          effObj: Object.assign({}, c, { side: effSide, lineNumber: effLine, _relocStatus: r ? r.status : 'exact' })
+        };
+      }).sort(function (a, b) {
+        return (a.effLine || 0) - (b.effLine || 0);
+      });
+
+      appState.activeCommentAnchorIndex = (appState.activeCommentAnchorIndex + delta + items.length) % items.length;
+      var chosen = items[appState.activeCommentAnchorIndex];
+      var tKey = (chosen.reloc && chosen.reloc.status === 'outdated')
+        ? ('outdated:' + file.path)
+        : threadKeyForTarget(file.path, chosen.effObj);
+      appState.expandedThreads.add(tKey);
+      if (chosen.effLine) {
+        appState.expandedThreads.add('line:' + file.path + ':' + (chosen.effSide || 'after') + ':' + chosen.effLine);
+      }
+      if (!appState.fullContext) {
+        file.hunks.forEach(function (h) {
+          if (h.type === 'collapsed' && h.ops.some(function (o) { return commentsForUnifiedOp([chosen.effObj], o).length > 0; })) {
+            appState.expandedHunks.add(file.path + ':' + h.id);
+          }
+        });
+        file.splitHunks.forEach(function (h) {
+          if (h.type === 'collapsed' && h.rows.some(function (r) {
+            return (r.left && commentsForLine([chosen.effObj], 'before', r.left.oldLine).length > 0) ||
+                   (r.right && commentsForLine([chosen.effObj], 'after', r.right.newLine).length > 0);
+          })) {
+            appState.expandedHunks.add(file.path + ':' + h.id);
+          }
+        });
+      }
+      if (file.isMarkdown) {
+        var blks = MarkdownVisualDiff.diffMarkdownBlocks(file.oldText, file.newText, {
+          docPath: file.path,
+          beforeAssets: appState.beforeAssets,
+          afterAssets: appState.afterAssets,
+          sharedAssets: appState.sharedAssets
+        });
+        var mapped = mapCommentsToBlocks(blks, [chosen.effObj]);
+        Object.keys(mapped).forEach(function (bIdx) {
+          if (mapped[bIdx].length > 0) {
+            tKey = 'blk:' + file.path + ':' + bIdx;
+            appState.expandedThreads.add(tKey);
+          }
+        });
+        if (!appState.fullContext) {
+          MarkdownVisualDiff.buildVisualHunks(blks, 1).forEach(function (vh) {
+            if (vh.type === 'collapsed' && vh.blocks.some(function (b) { return mapped[b.blockIndex] && mapped[b.blockIndex].length > 0; })) {
+              appState.expandedHunks.add(file.path + ':' + vh.id);
+            }
+          });
+        }
+      }
+      renderActiveFile();
+      setTimeout(function () {
+        var el = document.querySelector('#diff-scroll [data-thread-key="' + CSS.escape(tKey) + '"]') ||
+          (chosen.effLine ? document.querySelector('#diff-scroll [data-new-line="' + chosen.effLine + '"], #diff-scroll [data-old-line="' + chosen.effLine + '"]') : null);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 30);
+    }
+
     // Wire UI Events
     $('landing-theme-btn').addEventListener('click', toggleTheme);
     $('btn-theme').addEventListener('click', toggleTheme);
@@ -2131,6 +2328,54 @@
       if (!e.target.files || e.target.files.length === 0) return;
       var entries = await FolderLoader.readFromFileList(e.target.files, false);
       loadBundleEntries(entries, null);
+    });
+
+    $('btn-single-draft').addEventListener('click', function () {
+      var typedAuthor = $('landing-author-input').value.trim();
+      if (typedAuthor) feedbackMgr.setAuthor(typedAuthor);
+      $('input-single-draft-file').value = '';
+      $('input-single-draft-file').click();
+    });
+    $('input-single-draft-file').addEventListener('change', async function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      var txt = await file.text();
+      loadBundleEntries([{ relativePath: file.name, text: txt }], null);
+    });
+
+    $('btn-compare-two-files').addEventListener('click', function () {
+      $('two-files-panel').classList.toggle('hidden');
+    });
+    $('btn-pick-two-before').addEventListener('click', function () {
+      $('input-two-file-before').value = '';
+      $('input-two-file-before').click();
+    });
+    $('btn-pick-two-after').addEventListener('click', function () {
+      $('input-two-file-after').value = '';
+      $('input-two-file-after').click();
+    });
+    $('input-two-file-before').addEventListener('change', async function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      appState.twoFileBefore = { name: f.name, text: await f.text() };
+      $('two-files-before-lbl').textContent = 'Antes: ' + f.name;
+      $('btn-run-two-files').disabled = !(appState.twoFileBefore && appState.twoFileAfter);
+    });
+    $('input-two-file-after').addEventListener('change', async function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (!f) return;
+      appState.twoFileAfter = { name: f.name, text: await f.text() };
+      $('two-files-after-lbl').textContent = 'Después: ' + f.name;
+      $('btn-run-two-files').disabled = !(appState.twoFileBefore && appState.twoFileAfter);
+    });
+    $('btn-run-two-files').addEventListener('click', function () {
+      if (!appState.twoFileBefore || !appState.twoFileAfter) return;
+      var typedAuthor = $('landing-author-input').value.trim();
+      if (typedAuthor) {
+        feedbackMgr.setAuthor(typedAuthor);
+        syncAuthorUI();
+      }
+      activateLoadedData(FolderLoader.buildPairFromTwoFiles(appState.twoFileBefore, appState.twoFileAfter), null);
     });
 
     // Manual 2-folder / Ronda-2 loader
@@ -2252,6 +2497,7 @@
       appState.beforeLabel = appState.manualBeforeLabel || 'antes';
       appState.afterLabel = appState.manualAfterLabel || 'despues';
       appState.rootDirHandle = null;
+      appState.loadMode = 'bundle';
       appState.isSnapshotMode = false;
       appState.rootName = appState.beforeLabel + ' → ' + appState.afterLabel;
       appState.reportMeta = { title: appState.rootName };
@@ -2276,6 +2522,7 @@
       $('landing-view').classList.add('hidden');
       $('workspace-view').classList.remove('hidden');
       $('snapshot-banner').classList.add('hidden');
+      $('draft-mode-pill').classList.add('hidden');
       $('topbar-title').textContent = appState.rootName;
       $('btn-reload-feedback').classList.add('hidden');
       recomputeAndRender(false);
@@ -2293,6 +2540,15 @@
         btn.classList.add('active');
         appState.viewMode = btn.dataset.view;
         appState.openComposer = null;
+        renderActiveFile();
+      });
+    });
+
+    document.querySelectorAll('#visual-submode-toggle button[data-visual-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('#visual-submode-toggle button[data-visual-mode]').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        appState.visualMode = btn.dataset.visualMode === 'clean' ? 'clean' : 'diff';
         renderActiveFile();
       });
     });
@@ -2341,11 +2597,15 @@
 
     $('btn-prev-change').addEventListener('click', function () { navigateChange(-1); });
     $('btn-next-change').addEventListener('click', function () { navigateChange(1); });
+    $('btn-prev-comment').addEventListener('click', function () { navigateOpenComment(-1); });
+    $('btn-next-comment').addEventListener('click', function () { navigateOpenComment(1); });
 
     document.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
         if (appState.comparison) { e.preventDefault(); saveFeedbackAction(); }
       }
+      if (e.altKey && e.shiftKey && e.key === 'ArrowUp') { e.preventDefault(); navigateOpenComment(-1); return; }
+      if (e.altKey && e.shiftKey && e.key === 'ArrowDown') { e.preventDefault(); navigateOpenComment(1); return; }
       if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); navigateChange(-1); }
       if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); navigateChange(1); }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
@@ -2882,7 +3142,7 @@
       if (!appState.activePath) return;
       var path = appState.activePath;
       var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === path; });
-      var rootComments = feedbackMgr.getComments({ file: path, onlyRoot: true });
+      var rootComments = activeF ? getCommentsForComparisonFile(activeF, { onlyRoot: true }) : feedbackMgr.getComments({ file: path, onlyRoot: true });
       var relocMap = activeF ? CommentRelocator.relocateCommentsForFile(rootComments, activeF) : {};
       var effComments = rootComments.map(function (c) {
         var r = relocMap[c.id];
@@ -3079,6 +3339,7 @@
           $('landing-view').classList.add('hidden');
           $('workspace-view').classList.remove('hidden');
           $('topbar-title').textContent = appState.reportMeta.title || 'Informe de Cambios';
+          $('draft-mode-pill').classList.add('hidden');
           $('snapshot-banner').classList.remove('hidden');
           $('snapshot-banner-title').textContent = appState.reportMeta.title || 'Informe de Cambios';
           $('snapshot-banner-note').textContent = appState.reportMeta.note || '';

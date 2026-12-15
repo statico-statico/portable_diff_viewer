@@ -47,6 +47,21 @@
       <input id="input-after-dir" type="file" webkitdirectory directory multiple class="hidden">
       <input id="input-feedback-dir" type="file" webkitdirectory directory multiple class="hidden">
       <input id="input-feedback-files" type="file" accept=".json,application/json" multiple class="hidden">
+      <input id="input-single-draft-file" type="file" accept=".md,.markdown,.mdx,.txt,.json,.yml,.yaml" class="hidden">
+      <input id="input-two-file-before" type="file" accept=".md,.markdown,.mdx,.txt" class="hidden">
+      <input id="input-two-file-after" type="file" accept=".md,.markdown,.mdx,.txt" class="hidden">
+
+      <div class="landing-quick-actions">
+        <button id="btn-single-draft" class="btn btn-sm" type="button" title="Abrir un único archivo Markdown en modo borrador v1 para anotar comentarios">📄 Revisar 1 archivo (.md)</button>
+        <button id="btn-compare-two-files" class="btn btn-sm" type="button" title="Comparar dos archivos sueltos (antes vs después) sin crear carpetas">📄↔📄 Comparar 2 archivos</button>
+      </div>
+      <div id="two-files-panel" class="two-files-panel hidden">
+        <span id="two-files-before-lbl" class="folder-chip">Antes: (pendiente)</span>
+        <button id="btn-pick-two-before" class="btn btn-sm" type="button">Elegir Antes</button>
+        <span id="two-files-after-lbl" class="folder-chip">Después: (pendiente)</span>
+        <button id="btn-pick-two-after" class="btn btn-sm" type="button">Elegir Después</button>
+        <button id="btn-run-two-files" class="btn btn-sm btn-primary" type="button" disabled>Comparar</button>
+      </div>
 
       <details class="manual-loader">
         <summary>Opciones avanzadas: elegir las carpetas antes/, despues/ y feedback/ por separado (útil para Ronda 2)</summary>
@@ -77,6 +92,7 @@
       <div class="topbar-group">
         <button id="btn-toggle-sidebar" class="btn btn-sm btn-icon" type="button" title="Mostrar/ocultar lista de archivos">☰</button>
         <span class="brand-title">📄 <span id="topbar-title">Comparador Markdown</span></span>
+        <span id="draft-mode-pill" class="pill pill-draft hidden" title="Revisión de borrador inicial sin carpeta antes/">Modo borrador v1</span>
         <span id="global-stats" class="pill pill-eq">0 cambios</span>
         <button id="btn-edit-author" class="btn btn-sm" type="button" title="Cambiar nombre de revisor">👤 <span id="topbar-author-name">Sin nombre</span></button>
       </div>
@@ -164,8 +180,14 @@
             </span>
           </div>
           <div class="topbar-group">
+            <div id="visual-submode-toggle" class="segmented" role="group" aria-label="Submodo visual Markdown">
+              <button type="button" data-visual-mode="diff" class="active">Control de cambios</button>
+              <button type="button" data-visual-mode="clean">Vista final limpia</button>
+            </div>
             <button id="btn-prev-change" class="btn btn-sm" type="button" title="Cambio anterior (Alt+↑)">↑ Anterior</button>
             <button id="btn-next-change" class="btn btn-sm" type="button" title="Siguiente cambio (Alt+↓)">↓ Siguiente</button>
+            <button id="btn-prev-comment" class="btn btn-sm" type="button" title="Comentario abierto anterior (Alt+Shift+↑)">💬↑</button>
+            <button id="btn-next-comment" class="btn btn-sm" type="button" title="Siguiente comentario abierto (Alt+Shift+↓)">💬↓</button>
             <button id="btn-expand-all-comments" class="btn btn-sm" type="button" title="Expandir todos los comentarios">💬+ Expandir comentarios</button>
             <button id="btn-collapse-all-comments" class="btn btn-sm" type="button" title="Contraer todos los comentarios">💬- Contraer comentarios</button>
             <button id="btn-add-file-comment" class="btn btn-sm" type="button">💬 Comentar archivo</button>

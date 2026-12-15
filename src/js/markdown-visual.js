@@ -214,24 +214,105 @@
       return escaped;
     }
 
+    function parseInlineRuns(rawText) {
+      var s = String(rawText == null ? '' : rawText);
+      var runs = [];
+      var re = /`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*/g;
+      var last = 0;
+      var m;
+      while ((m = re.exec(s)) !== null) {
+        if (m.index > last) {
+          runs.push({ text: s.slice(last, m.index), style: null });
+        }
+        if (m[1] != null) {
+          runs.push({ text: m[1], style: { code: true } });
+        } else if (m[2] != null) {
+          runs.push({ text: m[2], style: { href: sanitizeUrl(m[3]) } });
+        } else if (m[4] != null) {
+          runs.push({ text: m[4], style: { bold: true } });
+        } else if (m[5] != null) {
+          runs.push({ text: m[5], style: { strike: true } });
+        } else if (m[6] != null) {
+          runs.push({ text: m[6], style: { italic: true } });
+        }
+        last = re.lastIndex;
+      }
+      if (last < s.length) {
+        runs.push({ text: s.slice(last), style: null });
+      }
+      return runs;
+    }
+
+    function tokensFromInlineRuns(runs) {
+      var tokens = [];
+      for (var i = 0; i < runs.length; i++) {
+        var r = runs[i];
+        var words = DiffEngine.tokenizeWords(r.text);
+        var styleKey = r.style
+          ? (r.style.code ? 'c' : r.style.bold ? 'b' : r.style.italic ? 'i' : r.style.strike ? 's' : ('a:' + r.style.href))
+          : '';
+        for (var w = 0; w < words.length; w++) {
+          tokens.push({ word: words[w], style: r.style, styleKey: styleKey });
+        }
+      }
+      return tokens;
+    }
+
+    function wrapStyledText(escapedText, style) {
+      if (!style) return escapedText;
+      if (style.code) return '<code>' + escapedText + '</code>';
+      if (style.bold) return '<strong>' + escapedText + '</strong>';
+      if (style.italic) return '<em>' + escapedText + '</em>';
+      if (style.strike) return '<del>' + escapedText + '</del>';
+      if (style.href) return '<a href="' + style.href + '" target="_blank" rel="noopener noreferrer">' + escapedText + '</a>';
+      return escapedText;
+    }
+
+    function renderStyledTokens(tokens) {
+      if (!tokens || tokens.length === 0) return '';
+      var out = [];
+      var grpStyle = tokens[0].style;
+      var grpKey = tokens[0].styleKey;
+      var grpBuf = tokens[0].word;
+      for (var i = 1; i < tokens.length; i++) {
+        if (tokens[i].styleKey === grpKey) {
+          grpBuf += tokens[i].word;
+        } else {
+          out.push(wrapStyledText(escapeHtml(grpBuf), grpStyle));
+          grpStyle = tokens[i].style;
+          grpKey = tokens[i].styleKey;
+          grpBuf = tokens[i].word;
+        }
+      }
+      out.push(wrapStyledText(escapeHtml(grpBuf), grpStyle));
+      return out.join('');
+    }
+
     function renderInlineWordDiff(oldRaw, newRaw) {
       var wd = DiffEngine.wordDiff(oldRaw, newRaw);
-      // Merge parts sequentially using Myers over tokens
-      var a = DiffEngine.tokenizeWords(oldRaw);
-      var b = DiffEngine.tokenizeWords(newRaw);
-      var edits = DiffEngine._myersRaw(a, b, function (x, y) { return x === y; });
+      var a = tokensFromInlineRuns(parseInlineRuns(oldRaw));
+      var b = tokensFromInlineRuns(parseInlineRuns(newRaw));
+      var edits = DiffEngine._myersRaw(a, b, function (x, y) { return x.word === y.word; });
       var out = [];
-      var delBuf = '';
-      var insBuf = '';
+      var eqBuf = [];
+      var delBuf = [];
+      var insBuf = [];
+
+      function flushEqual() {
+        if (eqBuf.length > 0) {
+          out.push(renderStyledTokens(eqBuf));
+          eqBuf = [];
+        }
+      }
 
       function flushPending() {
-        if (delBuf) {
-          out.push('<del class="md-del">' + escapeHtml(delBuf) + '</del>');
-          delBuf = '';
+        if (delBuf.length > 0) {
+          out.push('<del class="md-del">' + renderStyledTokens(delBuf) + '</del>');
+          delBuf = [];
         }
-        if (insBuf) {
-          out.push('<ins class="md-ins">' + escapeHtml(insBuf) + '</ins>');
-          insBuf = '';
+        if (insBuf.length > 0) {
+          out.push('<ins class="md-ins">' + renderStyledTokens(insBuf) + '</ins>');
+          insBuf = [];
         }
       }
 
@@ -239,15 +320,17 @@
         var ed = edits[i];
         if (ed.type === 'equal') {
           flushPending();
-          out.push(escapeHtml(a[ed.aIndex]));
+          eqBuf.push(b[ed.bIndex]);
         } else if (ed.type === 'delete') {
-          delBuf += a[ed.aIndex];
+          flushEqual();
+          delBuf.push(a[ed.aIndex]);
         } else {
-          insBuf += b[ed.bIndex];
+          flushEqual();
+          insBuf.push(b[ed.bIndex]);
         }
       }
+      flushEqual();
       flushPending();
-      // Preserve simple bold/code cue cleanly without breaking tags by keeping HTML escaped and safe
       return { html: out.join(''), similarity: wd.similarity };
     }
 
@@ -262,12 +345,62 @@
       return trimmed.split('|').map(function (c) { return c.trim(); });
     }
 
+    var CALLOUT_META = {
+      note:      { icon: '📘', label: 'Nota' },
+      tip:       { icon: '💡', label: 'Consejo' },
+      important: { icon: '❗', label: 'Importante' },
+      warning:   { icon: '⚠️', label: 'Advertencia' },
+      caution:   { icon: '🚨', label: 'Precaución' }
+    };
+
+    function parseFrontmatterFields(fmLines) {
+      var fields = [];
+      for (var i = 0; i < fmLines.length; i++) {
+        var ln = fmLines[i];
+        if (!ln.trim() || /^\s*#/.test(ln)) continue;
+        var kv = ln.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+        if (kv) {
+          fields.push({ key: kv[1], value: kv[2].trim() });
+        } else if (fields.length > 0) {
+          var prev = fields[fields.length - 1];
+          prev.value = prev.value ? (prev.value + ' ' + ln.trim()) : ln.trim();
+        }
+      }
+      return fields;
+    }
+
     function parseMarkdownBlocks(md) {
       var norm = DiffEngine.normalizeLineEndings(md);
       if (!norm.trim()) return [];
       var lines = norm.split('\n');
       var blocks = [];
       var i = 0;
+
+      // YAML Frontmatter (only at start of document)
+      if (lines.length >= 3 && lines[0].trim() === '---') {
+        var fmEnd = -1;
+        var hasKv = false;
+        var maxScan = Math.min(lines.length - 1, 100);
+        for (var fi = 1; fi <= maxScan; fi++) {
+          var tLine = lines[fi].trim();
+          if (tLine === '---' || tLine === '...') {
+            fmEnd = fi;
+            break;
+          }
+          if (/^[A-Za-z0-9_.-]+\s*:/.test(lines[fi])) hasKv = true;
+        }
+        if (fmEnd > 1 && hasKv) {
+          var fmBody = lines.slice(1, fmEnd);
+          blocks.push({
+            type: 'frontmatter',
+            fields: parseFrontmatterFields(fmBody),
+            raw: lines.slice(0, fmEnd + 1).join('\n'),
+            startLine: 1,
+            endLine: fmEnd + 1
+          });
+          i = fmEnd + 1;
+        }
+      }
 
       while (i < lines.length) {
         var line = lines[i];
@@ -343,7 +476,7 @@
           continue;
         }
 
-        // Blockquote
+        // Blockquote (supports GitHub Alerts / Callouts [!NOTE] etc.)
         if (/^\s*>/.test(line)) {
           var qLines = [];
           var qRaw = [];
@@ -352,9 +485,19 @@
             qLines.push(lines[i].replace(/^\s*>\s?/, ''));
             i++;
           }
+          var calloutType = null;
+          if (qLines.length > 0) {
+            var cm = qLines[0].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+            if (cm) {
+              calloutType = cm[1].toLowerCase();
+              if (cm[2]) qLines[0] = cm[2];
+              else qLines.shift();
+            }
+          }
           blocks.push({
             type: 'blockquote',
-            text: qLines.join(' '),
+            calloutType: calloutType,
+            text: qLines.join(' ').trim(),
             raw: qRaw.join('\n'),
             startLine: startLine,
             endLine: i
@@ -362,23 +505,47 @@
           continue;
         }
 
-        // List (ordered or unordered)
-        var listMatch = line.match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
+        // List (ordered or unordered, supports nested indentation and multiline continuation)
+        var listMatch = line.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
         if (listMatch) {
-          var ordered = /^\d+\./.test(listMatch[1]);
+          var ordered = /^\d+\./.test(listMatch[2]);
           var items = [];
+          var itemMeta = [];
           var listRaw = [];
           while (i < lines.length) {
-            var lm = lines[i].match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
-            if (!lm) break;
-            listRaw.push(lines[i]);
-            items.push(lm[2]);
-            i++;
+            var curLn = lines[i];
+            var lm = curLn.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
+            if (lm) {
+              var indent = lm[1].replace(/\t/g, '  ').length;
+              var itemOrd = /^\d+\./.test(lm[2]);
+              listRaw.push(curLn);
+              items.push(lm[3]);
+              itemMeta.push({ indent: indent, ordered: itemOrd, text: lm[3] });
+              i++;
+              continue;
+            }
+            // Indented continuation line of preceding list item
+            if (
+              curLn.trim() &&
+              /^\s{2,}\S/.test(curLn) &&
+              itemMeta.length > 0 &&
+              !/^\s*```/.test(curLn) &&
+              !/^\s*>/.test(curLn)
+            ) {
+              var cont = curLn.trim();
+              listRaw.push(curLn);
+              items[items.length - 1] += ' ' + cont;
+              itemMeta[itemMeta.length - 1].text += ' ' + cont;
+              i++;
+              continue;
+            }
+            break;
           }
           blocks.push({
             type: 'list',
             ordered: ordered,
             items: items,
+            itemMeta: itemMeta,
             raw: listRaw.join('\n'),
             startLine: startLine,
             endLine: i
@@ -426,8 +593,60 @@
       return renderInlineMarkdown(itemText, renderCtx);
     }
 
+    function renderListNodes(itemObjs, startIdx, baseIndent, isOrdered, renderCtx, extraClass, renderItemHtmlFn) {
+      var tag = isOrdered ? 'ol' : 'ul';
+      var cls = extraClass ? ' class="' + extraClass + '"' : '';
+      var html = '<' + tag + cls + '>';
+      var i = startIdx;
+      var openedLi = false;
+      while (i < itemObjs.length) {
+        var cur = itemObjs[i];
+        if (cur.indent < baseIndent) break;
+        if (cur.indent > baseIndent) {
+          var sub = renderListNodes(itemObjs, i, cur.indent, cur.ordered, renderCtx, '', renderItemHtmlFn);
+          if (!openedLi) { html += '<li>'; openedLi = true; }
+          html += sub.html;
+          i = sub.nextIdx;
+          continue;
+        }
+        if (openedLi) { html += '</li>'; openedLi = false; }
+        html += '<li>' + renderItemHtmlFn(cur, renderCtx);
+        openedLi = true;
+        i++;
+      }
+      if (openedLi) html += '</li>';
+      html += '</' + tag + '>';
+      return { html: html, nextIdx: i };
+    }
+
+    function renderFrontmatterHtml(fields) {
+      var rows = (fields || []).map(function (f) {
+        return '<tr><th>' + escapeHtml(f.key) + '</th><td>' + escapeHtml(f.value) + '</td></tr>';
+      }).join('');
+      return '<div class="md-frontmatter"><div class="md-frontmatter-title">YAML Frontmatter</div>' +
+        '<table class="md-table md-frontmatter-table"><tbody>' + rows + '</tbody></table></div>';
+    }
+
+    function renderCalloutHtml(calloutType, bodyHtml, extraClass) {
+      var meta = CALLOUT_META[calloutType] || CALLOUT_META.note;
+      var cls = 'md-callout md-callout-' + calloutType + (extraClass ? ' ' + extraClass : '');
+      return '<div class="' + cls + '"><div class="md-callout-title">' + meta.icon + ' ' + meta.label + '</div>' +
+        '<div class="md-callout-body">' + (bodyHtml || '') + '</div></div>';
+    }
+
+    function renderCodeBlockHtml(lang, codeHtml, extraClass, isDiff) {
+      var cls = extraClass ? ' class="' + extraClass + '"' : '';
+      var preCls = isDiff ? ' class="md-code-diff"' : '';
+      var inner = '<pre' + preCls + '><code' + cls + '>' + codeHtml + '</code></pre>';
+      if (!lang) return inner;
+      return '<div class="md-code-wrap"><div class="md-code-lang">' + escapeHtml(lang) + '</div>' + inner + '</div>';
+    }
+
     function renderSingleBlock(block, extraClass, renderCtx) {
       var cls = extraClass ? ' class="' + extraClass + '"' : '';
+      if (block.type === 'frontmatter') {
+        return renderFrontmatterHtml(block.fields);
+      }
       if (block.type === 'heading') {
         var lvl = Math.min(6, Math.max(1, block.level));
         return '<h' + lvl + cls + '>' + renderInlineMarkdown(block.text, renderCtx) + '</h' + lvl + '>';
@@ -436,20 +655,29 @@
         return '<p' + cls + '>' + renderInlineMarkdown(block.text, renderCtx) + '</p>';
       }
       if (block.type === 'blockquote') {
-        return '<blockquote' + cls + '>' + renderInlineMarkdown(block.text, renderCtx) + '</blockquote>';
+        var body = renderInlineMarkdown(block.text, renderCtx);
+        if (block.calloutType) {
+          return renderCalloutHtml(block.calloutType, body, extraClass);
+        }
+        return '<blockquote' + cls + '>' + body + '</blockquote>';
       }
       if (block.type === 'hr') {
         return '<hr>';
       }
       if (block.type === 'code') {
-        return '<pre><code' + cls + '>' + escapeHtml(block.code) + '</code></pre>';
+        return renderCodeBlockHtml(block.lang, escapeHtml(block.code), extraClass, false);
       }
       if (block.type === 'list') {
-        var tag = block.ordered ? 'ol' : 'ul';
-        var lis = block.items.map(function (it) {
-          return '<li>' + renderCheckboxOrInline(it, renderCtx) + '</li>';
-        }).join('');
-        return '<' + tag + cls + '>' + lis + '</' + tag + '>';
+        var metaList = (block.itemMeta && block.itemMeta.length === block.items.length)
+          ? block.itemMeta
+          : block.items.map(function (it) { return { indent: 0, ordered: block.ordered, text: it }; });
+        if (metaList.length === 0) {
+          var emptyTag = block.ordered ? 'ol' : 'ul';
+          return '<' + emptyTag + cls + '></' + emptyTag + '>';
+        }
+        return renderListNodes(metaList, 0, metaList[0].indent, block.ordered, renderCtx, extraClass, function (item, ctx) {
+          return renderCheckboxOrInline(item.text, ctx);
+        }).html;
       }
       if (block.type === 'table') {
         var ths = block.header.map(function (h) { return '<th>' + renderInlineMarkdown(h, renderCtx) + '</th>'; }).join('');
@@ -549,42 +777,126 @@
     function diffLists(oldList, newList, renderCtx) {
       var ctxBefore = Object.assign({}, renderCtx || {}, { side: 'before' });
       var ctxAfter = Object.assign({}, renderCtx || {}, { side: 'after' });
-      var tag = newList.ordered ? 'ol' : 'ul';
+      var oldMeta = (oldList.itemMeta && oldList.itemMeta.length === oldList.items.length)
+        ? oldList.itemMeta
+        : oldList.items.map(function (it) { return { indent: 0, ordered: oldList.ordered, text: it }; });
+      var newMeta = (newList.itemMeta && newList.itemMeta.length === newList.items.length)
+        ? newList.itemMeta
+        : newList.items.map(function (it) { return { indent: 0, ordered: newList.ordered, text: it }; });
       var edits = DiffEngine._myersRaw(oldList.items, newList.items, function (a, b) { return a === b; });
-      var lis = [];
+      var nodes = [];
       var idx = 0;
       while (idx < edits.length) {
         var ed = edits[idx];
         if (ed.type === 'equal') {
-          lis.push('<li>' + renderCheckboxOrInline(newList.items[ed.bIndex], ctxAfter) + '</li>');
+          var eqMeta = newMeta[ed.bIndex];
+          nodes.push({
+            indent: eqMeta.indent,
+            ordered: eqMeta.ordered,
+            html: renderCheckboxOrInline(newList.items[ed.bIndex], ctxAfter)
+          });
           idx++;
         } else if (ed.type === 'delete') {
-          var dels = [];
-          var inss = [];
-          while (idx < edits.length && edits[idx].type === 'delete') { dels.push(oldList.items[edits[idx].aIndex]); idx++; }
-          while (idx < edits.length && edits[idx].type === 'insert') { inss.push(newList.items[edits[idx].bIndex]); idx++; }
-          var pairs = Math.min(dels.length, inss.length);
+          var delIndices = [];
+          var insIndices = [];
+          while (idx < edits.length && edits[idx].type === 'delete') { delIndices.push(edits[idx].aIndex); idx++; }
+          while (idx < edits.length && edits[idx].type === 'insert') { insIndices.push(edits[idx].bIndex); idx++; }
+          var pairs = Math.min(delIndices.length, insIndices.length);
           for (var p = 0; p < pairs; p++) {
-            var wd = renderInlineWordDiff(dels[p], inss[p]);
+            var di = delIndices[p];
+            var ii = insIndices[p];
+            var wd = renderInlineWordDiff(oldList.items[di], newList.items[ii]);
             if (wd.similarity >= 0.3) {
-              lis.push('<li>' + wd.html + '</li>');
+              nodes.push({ indent: newMeta[ii].indent, ordered: newMeta[ii].ordered, html: wd.html });
             } else {
-              lis.push('<li><del class="md-del">' + renderCheckboxOrInline(dels[p], ctxBefore) + '</del></li>');
-              lis.push('<li><ins class="md-ins">' + renderCheckboxOrInline(inss[p], ctxAfter) + '</ins></li>');
+              nodes.push({
+                indent: oldMeta[di].indent,
+                ordered: oldMeta[di].ordered,
+                html: '<del class="md-del">' + renderCheckboxOrInline(oldList.items[di], ctxBefore) + '</del>'
+              });
+              nodes.push({
+                indent: newMeta[ii].indent,
+                ordered: newMeta[ii].ordered,
+                html: '<ins class="md-ins">' + renderCheckboxOrInline(newList.items[ii], ctxAfter) + '</ins>'
+              });
             }
           }
-          for (var p2 = pairs; p2 < dels.length; p2++) {
-            lis.push('<li><del class="md-del">' + renderCheckboxOrInline(dels[p2], ctxBefore) + '</del></li>');
+          for (var p2 = pairs; p2 < delIndices.length; p2++) {
+            var di2 = delIndices[p2];
+            nodes.push({
+              indent: oldMeta[di2].indent,
+              ordered: oldMeta[di2].ordered,
+              html: '<del class="md-del">' + renderCheckboxOrInline(oldList.items[di2], ctxBefore) + '</del>'
+            });
           }
-          for (var p3 = pairs; p3 < inss.length; p3++) {
-            lis.push('<li><ins class="md-ins">' + renderCheckboxOrInline(inss[p3], ctxAfter) + '</ins></li>');
+          for (var p3 = pairs; p3 < insIndices.length; p3++) {
+            var ii2 = insIndices[p3];
+            nodes.push({
+              indent: newMeta[ii2].indent,
+              ordered: newMeta[ii2].ordered,
+              html: '<ins class="md-ins">' + renderCheckboxOrInline(newList.items[ii2], ctxAfter) + '</ins>'
+            });
           }
         } else {
-          lis.push('<li><ins class="md-ins">' + renderCheckboxOrInline(newList.items[ed.bIndex], ctxAfter) + '</ins></li>');
+          var insMeta = newMeta[ed.bIndex];
+          nodes.push({
+            indent: insMeta.indent,
+            ordered: insMeta.ordered,
+            html: '<ins class="md-ins">' + renderCheckboxOrInline(newList.items[ed.bIndex], ctxAfter) + '</ins>'
+          });
           idx++;
         }
       }
-      return '<' + tag + '>' + lis.join('') + '</' + tag + '>';
+      if (nodes.length === 0) {
+        var emptyTag = newList.ordered ? 'ol' : 'ul';
+        return '<' + emptyTag + '></' + emptyTag + '>';
+      }
+      return renderListNodes(nodes, 0, nodes[0].indent, newList.ordered, renderCtx, '', function (n) { return n.html; }).html;
+    }
+
+    function diffFrontmatter(oldFm, newFm) {
+      var oldMap = Object.create(null);
+      var newMap = Object.create(null);
+      var keys = [];
+      (oldFm.fields || []).forEach(function (f) {
+        oldMap[f.key] = f.value;
+        if (keys.indexOf(f.key) === -1) keys.push(f.key);
+      });
+      (newFm.fields || []).forEach(function (f) {
+        newMap[f.key] = f.value;
+        if (keys.indexOf(f.key) === -1) keys.push(f.key);
+      });
+      var rows = keys.map(function (k) {
+        var inOld = Object.prototype.hasOwnProperty.call(oldMap, k);
+        var inNew = Object.prototype.hasOwnProperty.call(newMap, k);
+        if (!inOld && inNew) {
+          return '<tr class="tbl-row-add"><th>' + escapeHtml(k) + '</th><td><ins class="md-ins">' + escapeHtml(newMap[k]) + '</ins></td></tr>';
+        }
+        if (inOld && !inNew) {
+          return '<tr class="tbl-row-del"><th>' + escapeHtml(k) + '</th><td><del class="md-del">' + escapeHtml(oldMap[k]) + '</del></td></tr>';
+        }
+        if (oldMap[k] !== newMap[k]) {
+          return '<tr><th>' + escapeHtml(k) + '</th><td class="tbl-cell-mod">' + renderInlineWordDiff(oldMap[k], newMap[k]).html + '</td></tr>';
+        }
+        return '<tr><th>' + escapeHtml(k) + '</th><td>' + escapeHtml(newMap[k]) + '</td></tr>';
+      }).join('');
+      return '<div class="md-frontmatter"><div class="md-frontmatter-title">YAML Frontmatter</div>' +
+        '<table class="md-table md-frontmatter-table"><tbody>' + rows + '</tbody></table></div>';
+    }
+
+    function diffCodeBlock(oldBlk, newBlk) {
+      var ops = DiffEngine.diffLines(oldBlk.code || '', newBlk.code || '');
+      var linesHtml = ops.map(function (op) {
+        if (op.type === 'delete') {
+          return '<span class="md-code-line is-del">- ' + escapeHtml(op.text) + '</span>';
+        }
+        if (op.type === 'insert') {
+          return '<span class="md-code-line is-add">+ ' + escapeHtml(op.text) + '</span>';
+        }
+        return '<span class="md-code-line is-eq">  ' + escapeHtml(op.text) + '</span>';
+      }).join('\n');
+      var lang = newBlk.lang || oldBlk.lang || '';
+      return renderCodeBlockHtml(lang, linesHtml, '', true);
     }
 
     function renderImageDiffGrid(oldBlk, newBlk, renderCtx) {
@@ -602,6 +914,9 @@
           (newBlk.type === 'paragraph' || newBlk.type === 'blockquote')) {
         return renderImageDiffGrid(oldBlk, newBlk, renderCtx);
       }
+      if (oldBlk.type === 'frontmatter' && newBlk.type === 'frontmatter') {
+        return diffFrontmatter(oldBlk, newBlk);
+      }
       if (oldBlk.type === 'heading' && newBlk.type === 'heading') {
         var lvl = Math.min(6, Math.max(1, newBlk.level));
         return '<h' + lvl + '>' + renderInlineWordDiff(oldBlk.text, newBlk.text).html + '</h' + lvl + '>';
@@ -610,7 +925,12 @@
         return '<p>' + renderInlineWordDiff(oldBlk.text, newBlk.text).html + '</p>';
       }
       if (oldBlk.type === 'blockquote' && newBlk.type === 'blockquote') {
-        return '<blockquote>' + renderInlineWordDiff(oldBlk.text, newBlk.text).html + '</blockquote>';
+        var diffHtml = renderInlineWordDiff(oldBlk.text, newBlk.text).html;
+        var cType = newBlk.calloutType || oldBlk.calloutType;
+        if (cType) {
+          return renderCalloutHtml(cType, diffHtml, '');
+        }
+        return '<blockquote>' + diffHtml + '</blockquote>';
       }
       if (oldBlk.type === 'table' && newBlk.type === 'table') {
         return diffTables(oldBlk, newBlk, renderCtx);
@@ -619,7 +939,7 @@
         return diffLists(oldBlk, newBlk, renderCtx);
       }
       if (oldBlk.type === 'code' && newBlk.type === 'code') {
-        return '<pre><code>' + renderInlineWordDiff(oldBlk.code, newBlk.code).html + '</code></pre>';
+        return diffCodeBlock(oldBlk, newBlk);
       }
       var ctxBefore = Object.assign({}, renderCtx || {}, { side: 'before' });
       var ctxAfter = Object.assign({}, renderCtx || {}, { side: 'after' });
@@ -650,15 +970,19 @@
           var obEq = oldBlocks[ed.aIndex];
           var nb = newBlocks[ed.bIndex];
           var assetChanged = hasChangedImageAsset(nb.raw, renderCtx);
+          var singleHtml = renderSingleBlock(nb, '', ctxAfter);
           out.push({
             blockIndex: blkIndex++,
             status: assetChanged ? 'modified' : 'equal',
             type: nb.type,
+            level: nb.level || null,
+            text: nb.type === 'heading' ? nb.text : undefined,
             side: 'after',
             startLine: nb.startLine,
             endLine: nb.endLine,
             excerpt: makeExcerpt(nb),
-            html: assetChanged ? renderImageDiffGrid(obEq, nb, renderCtx) : renderSingleBlock(nb, '', ctxAfter)
+            html: assetChanged ? renderImageDiffGrid(obEq, nb, renderCtx) : singleHtml,
+            cleanHtml: singleHtml
           });
           i++;
         } else if (ed.type === 'delete') {
@@ -731,24 +1055,31 @@
                 blockIndex: blkIndex++,
                 status: 'deleted',
                 type: ob.type,
+                level: ob.level || null,
+                text: ob.type === 'heading' ? ob.text : undefined,
                 side: 'before',
                 startLine: ob.startLine,
                 endLine: ob.endLine,
                 excerpt: makeExcerpt(ob),
-                html: renderSingleBlock(ob, 'md-deleted-text', ctxBefore)
+                html: renderSingleBlock(ob, 'md-deleted-text', ctxBefore),
+                cleanHtml: ''
               });
             }
             while (jc < jStop) {
               var ab = inss[jc++];
+              var addHtml = renderSingleBlock(ab, '', ctxAfter);
               out.push({
                 blockIndex: blkIndex++,
                 status: 'added',
                 type: ab.type,
+                level: ab.level || null,
+                text: ab.type === 'heading' ? ab.text : undefined,
                 side: 'after',
                 startLine: ab.startLine,
                 endLine: ab.endLine,
                 excerpt: makeExcerpt(ab),
-                html: renderSingleBlock(ab, '', ctxAfter)
+                html: addHtml,
+                cleanHtml: addHtml
               });
             }
             if (mp < matchedPairs.length) {
@@ -758,26 +1089,33 @@
                 blockIndex: blkIndex++,
                 status: 'modified',
                 type: mnb.type,
+                level: mnb.level || null,
+                text: mnb.type === 'heading' ? mnb.text : undefined,
                 side: 'after',
                 startLine: mnb.startLine,
                 endLine: mnb.endLine,
                 oldStartLine: mob.startLine,
                 excerpt: makeExcerpt(mnb),
-                html: renderModifiedBlockPair(mob, mnb, renderCtx)
+                html: renderModifiedBlockPair(mob, mnb, renderCtx),
+                cleanHtml: renderSingleBlock(mnb, '', ctxAfter)
               });
             }
           }
         } else {
           var addBlk = newBlocks[ed.bIndex];
+          var addBlkHtml = renderSingleBlock(addBlk, '', ctxAfter);
           out.push({
             blockIndex: blkIndex++,
             status: 'added',
             type: addBlk.type,
+            level: addBlk.level || null,
+            text: addBlk.type === 'heading' ? addBlk.text : undefined,
             side: 'after',
             startLine: addBlk.startLine,
             endLine: addBlk.endLine,
             excerpt: makeExcerpt(addBlk),
-            html: renderSingleBlock(addBlk, '', ctxAfter)
+            html: addBlkHtml,
+            cleanHtml: addBlkHtml
           });
           i++;
         }
@@ -833,6 +1171,40 @@
       return items;
     }
 
+    function extractToc(blocks, commentsByBlock, isResolvedFn) {
+      var entries = [];
+      var cur = null;
+      var list = blocks || [];
+      var byBlk = commentsByBlock || {};
+      for (var i = 0; i < list.length; i++) {
+        var b = list[i];
+        if (b.type === 'heading' && b.status !== 'deleted') {
+          cur = {
+            blockIndex: b.blockIndex,
+            level: b.level || 1,
+            text: b.text || b.excerpt || '',
+            startLine: b.startLine,
+            hasChanges: b.status !== 'equal',
+            openComments: 0,
+            blockers: 0
+          };
+          entries.push(cur);
+        } else if (cur && b.status !== 'equal') {
+          cur.hasChanges = true;
+        }
+        if (cur) {
+          var bComments = byBlk[b.blockIndex] || [];
+          for (var j = 0; j < bComments.length; j++) {
+            var cm = bComments[j];
+            if (typeof isResolvedFn === 'function' && isResolvedFn(cm.id)) continue;
+            cur.openComments++;
+            if (cm.category === 'blocker') cur.blockers++;
+          }
+        }
+      }
+      return entries;
+    }
+
     return {
       escapeHtml: escapeHtml,
       sanitizeUrl: sanitizeUrl,
@@ -842,7 +1214,8 @@
       parseMarkdownBlocks: parseMarkdownBlocks,
       diffTables: diffTables,
       diffMarkdownBlocks: diffMarkdownBlocks,
-      buildVisualHunks: buildVisualHunks
+      buildVisualHunks: buildVisualHunks,
+      extractToc: extractToc
     };
   })();
 

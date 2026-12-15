@@ -560,6 +560,12 @@
         for (var i = 0; i < fileList.length; i++) {
           var f = fileList[i];
           var fc = getComments({ file: f.path, onlyRoot: true });
+          if (f.oldPath && f.oldPath !== f.path) {
+            var oldFc = getComments({ file: f.oldPath, onlyRoot: true });
+            var seenId = Object.create(null);
+            fc.forEach(function (c) { seenId[c.id] = true; });
+            oldFc.forEach(function (c) { if (!seenId[c.id]) fc.push(c); });
+          }
           var counts = { blocker: 0, question: 0, suggestion: 0, approval: 0, resolved: 0, total: fc.length };
           for (var j = 0; j < fc.length; j++) {
             var cm = fc[j];
@@ -795,7 +801,7 @@
     }
 
     function exportStatusSummaryCsv(summary) {
-      var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
+      var statusMap = { modified: 'Modificado', renamed: 'Renombrado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
       var lines = [
         ['Semáforo', 'Archivo', 'Estado Documento', 'Líneas +', 'Líneas -', 'Revisado por', 'Nº Revisores', 'Bloqueantes', 'Dudas', 'Sugerencias', 'Aprobados', 'Resueltos', 'Total Hilos']
           .map(csvCell).join(';')
@@ -821,7 +827,7 @@
     }
 
     function exportStatusSummaryMarkdown(summary, allComments, isResolvedFn) {
-      var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
+      var statusMap = { modified: 'Modificado', renamed: 'Renombrado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
       var t = summary.totals;
       var lines = [
         '# Acta de Revisión Documental',
