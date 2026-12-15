@@ -1423,3 +1423,35 @@ test('Seguridad CWE-400: Myers lineal completa entradas divergentes grandes sin 
   assert.equal(wd.oldParts.map((p) => p.text).join(''), wordsA);
   assert.equal(wd.newParts.map((p) => p.text).join(''), wordsB);
 });
+
+test('Fase 1: computeScopeKey y aislamiento de borradores con setStorageKey', () => {
+  const keyA1 = FeedbackManager.computeScopeKey('ProyectoA', { 'a.md': '1' }, { 'a.md': '2' });
+  const keyA2 = FeedbackManager.computeScopeKey('ProyectoA', { 'a.md': 'x' }, { 'a.md': 'y' });
+  const keyB = FeedbackManager.computeScopeKey('ProyectoB', { 'a.md': '1' }, { 'a.md': '2' });
+  assert.equal(keyA1, keyA2);
+  assert.notEqual(keyA1, keyB);
+  assert.ok(keyA1.startsWith('comparador_feedback_draft_v1_'));
+
+  const storage = createMemoryStorage();
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Ana', storage });
+  mgr.setStorageKey(keyA1);
+  mgr.addComment({ file: 'a.md', text: 'Nota en A' });
+
+  mgr.setStorageKey(keyB);
+  mgr.clearAll();
+  mgr.addComment({ file: 'a.md', text: 'Nota en B' });
+
+  assert.ok(storage.getItem(keyA1).includes('Nota en A'));
+  assert.ok(!storage.getItem(keyA1).includes('Nota en B'));
+  assert.ok(storage.getItem(keyB).includes('Nota en B'));
+});
+
+test('Fase 1: build sincronizado con src/, atajo Ctrl+S y lanzador macOS', async () => {
+  const { buildHtml } = await import('../scripts/build.mjs');
+  const built = buildHtml();
+  const onDisk = fs.readFileSync(HTML_PATH, 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(onDisk, built);
+  assert.ok(rawHtml.includes("e.key.toLowerCase() === 's'"));
+  assert.ok(rawHtml.includes('Reintentar guardado en carpeta'));
+  assert.ok(fs.existsSync(path.join(PROJECT_DIR, 'abrir_comparador.command')));
+});

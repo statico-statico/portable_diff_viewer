@@ -1486,6 +1486,16 @@
   .ar-notif-card.is-update {
     border-left-color: var(--add-border);
   }
+  .ar-notif-card.is-warning {
+    border-left-color: #d29922;
+    background: var(--surface);
+  }
+  .ar-notif-card.is-warning .ar-notif-title {
+    color: #9a6700;
+  }
+  [data-theme="dark"] .ar-notif-card.is-warning .ar-notif-title {
+    color: #e3b341;
+  }
   .ar-notif-head {
     display: flex;
     align-items: center;
@@ -1652,7 +1662,7 @@
           <input id="input-auto-refresh-sec" class="auto-refresh-input" type="number" min="5" max="3600" step="5" value="30" aria-label="Segundos entre refrescos automáticos" title="Intervalo de refresco automático en segundos (5 a 3600)">
           <span class="auto-refresh-unit">s</span>
         </div>
-        <button id="btn-save-feedback" class="btn btn-sm btn-success" type="button">💾 Guardar feedback</button>
+        <button id="btn-save-feedback" class="btn btn-sm btn-success" type="button" title="Guardar feedback en JSON (Ctrl+S)">💾 Guardar feedback</button>
         <span id="dirty-indicator" class="pill pill-saved hidden">✓ Guardado</span>
         <button id="btn-export-snapshot" class="btn btn-sm" type="button">📦 Exportar HTML</button>
         <button id="btn-print" class="btn btn-sm" type="button" title="Imprimir o guardar en PDF">🖨️</button>
@@ -1918,7 +1928,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
 
   // Capture clean HTML shell immediately before any DOM manipulation
   var INITIAL_SHELL_HTML = '';
@@ -4115,10 +4125,34 @@
       return base + '.json';
     }
 
+    function computeScopeKey(rootName, beforeMap, afterMap) {
+      var pathsSet = Object.create(null);
+      Object.keys(beforeMap || {}).forEach(function (k) { pathsSet[k] = true; });
+      Object.keys(afterMap || {}).forEach(function (k) { pathsSet[k] = true; });
+      var sig = String(rootName || '').trim() + '|' + Object.keys(pathsSet).sort().join('|');
+      // Deterministic FNV-1a 32-bit hash for short localStorage scoping
+      var hash = 2166136261;
+      for (var i = 0; i < sig.length; i++) {
+        hash ^= sig.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return 'comparador_feedback_draft_v1_' + (hash >>> 0).toString(36);
+    }
+
     function createManager(opts) {
       var options = opts || {};
       var storage = options.storage || null;
       var storageKey = options.storageKey || 'comparador_feedback_draft_v1';
+
+      function setStorageKey(newKey) {
+        var clean = String(newKey || '').trim();
+        if (clean) storageKey = clean;
+        return storageKey;
+      }
+
+      function getStorageKey() {
+        return storageKey;
+      }
 
       var state = {
         author: (options.initialAuthor || '').trim(),
@@ -4808,6 +4842,8 @@
         markSaved: markSaved,
         clearAll: clearAll,
         restoreDraft: restoreDraft,
+        setStorageKey: setStorageKey,
+        getStorageKey: getStorageKey,
         getComments: getComments,
         getAuthors: getAuthors,
         getLoadedFiles: function () { return state.loadedFiles.slice(); },
@@ -4903,6 +4939,7 @@
       resolveInitialAuthor: resolveInitialAuthor,
       slugifyAuthor: slugifyAuthor,
       buildFeedbackFilename: buildFeedbackFilename,
+      computeScopeKey: computeScopeKey,
       exportStatusSummaryCsv: exportStatusSummaryCsv,
       exportStatusSummaryMarkdown: exportStatusSummaryMarkdown,
       createManager: createManager
@@ -5657,7 +5694,8 @@
       }
 
       var card = document.createElement('div');
-      card.className = 'ar-notif-card' + (o.variant === 'update' ? ' is-update' : '');
+      var variantCls = o.variant === 'update' ? ' is-update' : (o.variant === 'warning' ? ' is-warning' : '');
+      card.className = 'ar-notif-card' + variantCls;
 
       var nowStr = new Date().toTimeString().slice(0, 8);
       var head = document.createElement('div');
@@ -5698,19 +5736,32 @@
         if (card.parentNode) card.parentNode.removeChild(card);
       }
 
-      if (o.showCommentsAction) {
+      if (o.showCommentsAction || (o.actionLabel && typeof o.onAction === 'function')) {
         var act = document.createElement('div');
         act.className = 'ar-notif-actions';
-        var openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'btn btn-sm';
-        openBtn.textContent = '💬 Ver comentarios';
-        openBtn.addEventListener('click', function () {
-          $('comments-drawer').classList.remove('hidden');
-          renderDrawerComments();
-          removeCard();
-        });
-        act.appendChild(openBtn);
+        if (o.actionLabel && typeof o.onAction === 'function') {
+          var customBtn = document.createElement('button');
+          customBtn.type = 'button';
+          customBtn.className = 'btn btn-sm btn-primary';
+          customBtn.textContent = o.actionLabel;
+          customBtn.addEventListener('click', function () {
+            removeCard();
+            o.onAction();
+          });
+          act.appendChild(customBtn);
+        }
+        if (o.showCommentsAction) {
+          var openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'btn btn-sm';
+          openBtn.textContent = '💬 Ver comentarios';
+          openBtn.addEventListener('click', function () {
+            $('comments-drawer').classList.remove('hidden');
+            renderDrawerComments();
+            removeCard();
+          });
+          act.appendChild(openBtn);
+        }
         card.appendChild(act);
       }
 
@@ -5842,6 +5893,7 @@
       appState.expandedThreads.clear();
       appState.openComposer = null;
 
+      feedbackMgr.setStorageKey(FeedbackManager.computeScopeKey(bundle.rootName, bundle.beforeMap, bundle.afterMap));
       feedbackMgr.clearAll();
       if (bundle.feedbackJsonEntries.length > 0) {
         var payloads = bundle.feedbackJsonEntries.map(function (it) {
@@ -7565,6 +7617,7 @@
         var jsonText = JSON.stringify(payload, null, 2);
 
         // Try direct write into feedback/ inside rootDirHandle if available
+        var writeErrorMsg = '';
         if (appState.rootDirHandle && typeof appState.rootDirHandle.getDirectoryHandle === 'function') {
           try {
             var fbDir = await appState.rootDirHandle.getDirectoryHandle('feedback', { create: true });
@@ -7578,14 +7631,26 @@
             await refreshFeedbackFromDisk({ silentIfNoChanges: true });
             return;
           } catch (err) {
-            // Fall back to standard download if folder is read-only
+            writeErrorMsg = (err && err.message) ? err.message : 'Permiso denegado o archivo bloqueado (p. ej. por OneDrive/SharePoint).';
           }
         }
 
         downloadTextFile(filename, jsonText, 'application/json;charset=utf-8');
         feedbackMgr.markSaved();
         syncDirtyUI();
-        showToast('Feedback descargado como ' + filename);
+        if (writeErrorMsg) {
+          showToast('Guardado directo fallido; se descargó ' + filename + '.');
+          showAutoRefreshNotification({
+            variant: 'warning',
+            title: '⚠️ No se pudo escribir en feedback/',
+            message: 'Motivo: ' + writeErrorMsg + ' Se descargó una copia local (' + filename + '). Puedes reintentar o copiarlo manualmente en feedback/.',
+            durationMs: 12000,
+            actionLabel: '↻ Reintentar guardado en carpeta',
+            onAction: function () { saveFeedbackAction(); }
+          });
+        } else {
+          showToast('Feedback descargado como ' + filename);
+        }
       });
     }
 
@@ -7760,6 +7825,7 @@
       appState.editingCommentId = null;
       appState.replyingToId = null;
 
+      feedbackMgr.setStorageKey(FeedbackManager.computeScopeKey(appState.rootName, appState.beforeMap, appState.afterMap));
       feedbackMgr.clearAll();
       if (appState.manualFeedbackEntries && appState.manualFeedbackEntries.length > 0) {
         var payloads = appState.manualFeedbackEntries.map(function (it) {
@@ -7841,6 +7907,9 @@
     $('btn-next-change').addEventListener('click', function () { navigateChange(1); });
 
     document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+        if (appState.comparison) { e.preventDefault(); saveFeedbackAction(); }
+      }
       if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); navigateChange(-1); }
       if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); navigateChange(1); }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
@@ -8565,6 +8634,7 @@
           appState.reportMeta = snapData.reportMeta || { title: 'Informe de Cambios' };
           appState.isSnapshotMode = true;
 
+          feedbackMgr.setStorageKey(FeedbackManager.computeScopeKey(appState.reportMeta.title || 'snapshot', appState.beforeMap, appState.afterMap));
           feedbackMgr.clearAll();
           if (snapData.feedback) {
             feedbackMgr.importFeedbackPayloads([{ filename: 'snapshot', data: snapData.feedback }]);
