@@ -11,3 +11,5 @@ A partir del próximo trimestre se habilita el canal de atención en vivo integr
 
 1. Si la incidencia bloquea la operativa de facturación, se escala inmediatamente a Guardia Nivel 2.
 2. Todas las conversaciones generan automáticamente un número de ticket en el historial del cliente.
+
+![Flujo de atención en canal de chat prioritario](img/canal-chat.png)

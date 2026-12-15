@@ -27,3 +27,7 @@ Cada empleado dispone de **23 días laborables** de vacaciones anuales retribuid
 1. Acceder al portal del empleado con las credenciales corporativas.
 2. Seleccionar las fechas deseadas y añadir un contacto de respaldo.
 3. Esperar la confirmación por correo electrónico en un plazo máximo de 48 horas laborables.
+
+## 4. Diagrama del proceso de aprobación
+
+![Flujo de aprobación de vacaciones](img/flujo-vacaciones.png)

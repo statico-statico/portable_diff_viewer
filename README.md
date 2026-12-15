@@ -29,7 +29,7 @@ portable_diff_analycer/
    - Haz clic en **"Abrir carpeta de revisión"** (o arrastra la carpeta completa sobre la pantalla).
    - Se cargarán automáticamente `antes/`, `despues/` y todos los ficheros `.json` que existan dentro de `feedback/`.
 3. **Revisar los cambios**
-   - **Visual Markdown:** muestra el documento con formato (títulos, listas, tablas) y los cambios resaltados como control de cambios.
+   - **Visual Markdown:** muestra el documento con formato (títulos, listas, tablas e **imágenes incrustadas** por ruta relativa con comparativa visual Antes/Después y ampliación al hacer clic) y los cambios resaltados como control de cambios.
    - **Lado a lado / Unificado:** vista técnica tipo Git con líneas `+` en verde, `-` en rojo y resaltado por palabra.
    - Por defecto se muestran solo archivos `.md` / `.markdown`. Activa **"Incluir otros textos"** en la barra superior si quieres ver también `.txt`, `.csv`, `.json`, etc.
 4. **Comentar, proponer cambios, responder y resolver hilos**
@@ -44,7 +44,7 @@ portable_diff_analycer/
 5. **Guardar tu feedback y refresco automático**
    - Haz clic en **💾 Guardar feedback**.
    - Si abriste la carpeta en Chrome o Edge con permiso de escritura, el archivo estable **`feedback_<tu_usuario>.json`** se guardará o actualizará **directamente dentro de la carpeta `feedback/`** (sin crear duplicados por fecha y sin pisar los archivos de otros compañeros; además sigue siendo compatible con archivos antiguos que lleven fecha).
-   - Junto a **🔄 Refrescar** dispones del selector **Auto (30 s por defecto, editable entre 5 y 3600 s)** para comprobar y cargar automáticamente comentarios nuevos que otros revisores guarden en `feedback/` (p. ej. en carpetas sincronizadas de SharePoint/OneDrive).
+   - Junto a **🔄 Refrescar** dispones del selector **Auto (30 s por defecto, editable entre 5 y 3600 s)** para comprobar y cargar automáticamente comentarios nuevos que otros revisores guarden en `feedback/` (p. ej. en carpetas sincronizadas de SharePoint/OneDrive), mostrando avisos abajo a la izquierda cuando se activa o incorpora novedades.
    - En otros navegadores se descargará el `.json` para que lo copies en `feedback/` o lo envíes por correo/Teams.
    - Si intentas cerrar o recargar la página con comentarios sin guardar en JSON, el navegador mostrará una **advertencia de seguridad**.
 

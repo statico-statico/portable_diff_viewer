@@ -342,7 +342,11 @@ test('Integración: carga real de carpetas antes/, despues/ y feedback/ de muest
       if (entry.isDirectory()) {
         out.push(...walkDisk(full, rel));
       } else if (entry.isFile()) {
-        out.push({ relativePath: rel, text: fs.readFileSync(full, 'utf8') });
+        if (FolderLoader.isImageFile(rel)) {
+          out.push({ relativePath: rel, isAsset: true, dataUrl: 'data:image/png;base64,' + fs.readFileSync(full).toString('base64') });
+        } else {
+          out.push({ relativePath: rel, text: fs.readFileSync(full, 'utf8') });
+        }
       }
     }
     return out;
@@ -370,13 +374,26 @@ test('Integración: carga real de carpetas antes/, despues/ y feedback/ de muest
   const cmpAll = FolderLoader.computeComparison(bundle.beforeMap, bundle.afterMap, { includeNonMd: true });
   assert.equal(cmpAll.files.find((f) => f.path === 'notas-internas.txt').status, 'modified');
 
-  // Verify table blockIndex matches sample comment
+  // Verify table blockIndex matches sample comment & PNG assets resolve and diff visually
+  assert.ok(bundle.beforeAssets['img/flujo-vacaciones.png'], 'Debe cargar PNG de antes/');
+  assert.ok(bundle.afterAssets['img/flujo-vacaciones.png'], 'Debe cargar PNG de despues/');
+  assert.notEqual(bundle.beforeAssets['img/flujo-vacaciones.png'], bundle.afterAssets['img/flujo-vacaciones.png']);
+  assert.ok(bundle.afterAssets['guias/img/canal-chat.png'], 'Debe cargar PNG en subcarpeta guias/img/');
+
   const pvBlocks = MarkdownVisualDiff.diffMarkdownBlocks(
     byPath['politica-vacaciones.md'].oldText,
-    byPath['politica-vacaciones.md'].newText
+    byPath['politica-vacaciones.md'].newText,
+    {
+      docPath: 'politica-vacaciones.md',
+      beforeAssets: bundle.beforeAssets,
+      afterAssets: bundle.afterAssets,
+      sharedAssets: bundle.sharedAssets
+    }
   );
   const tableBlock = pvBlocks.find((b) => b.type === 'table');
   assert.ok(tableBlock, 'politica-vacaciones.md debe tener un bloque tabla');
+  const imgBlock = pvBlocks.find((b) => b.excerpt.includes('flujo-vacaciones.png'));
+  assert.ok(imgBlock && imgBlock.status === 'modified' && imgBlock.html.includes('md-img-diff-grid'), 'El PNG modificado debe mostrar comparativa visual');
 
   const mgr = FeedbackManager.createManager({ initialAuthor: 'Tester' });
   const imp = mgr.importFeedbackPayloads(
@@ -404,6 +421,9 @@ test('Autocontención y protección de salida en comparador.html', () => {
   assert.ok(rawHtml.includes('id="btn-sel-comment"') && rawHtml.includes('id="btn-sel-suggest"'), 'Debe incluir botones de comentar y proponer cambio sobre selección');
   assert.ok(rawHtml.includes('id="modal-ai-export"') && rawHtml.includes('id="btn-open-ai-export"'), 'Debe incluir modal y botón de exportación para IA');
   assert.ok(!rawHtml.includes('Aplicar a despues'), 'comparador.html debe mantenerse estrictamente de solo lectura sobre despues/');
+  assert.ok(rawHtml.includes('id="auto-refresh-notifications"'), 'Debe incluir contenedor de notificaciones abajo-izquierda');
+  assert.ok(rawHtml.includes('id="modal-image-lightbox"'), 'Debe incluir visor lightbox para ampliar imágenes');
+  assert.ok(rawHtml.includes('ar-notif-card') && rawHtml.includes('md-img-diff-grid'), 'Debe incluir estilos de tarjetas de notificación y diff visual de imágenes');
   assert.ok(rawHtml.includes('data-context="full"') && rawHtml.includes('data-context="changes"'), 'Debe incluir selector Completo / Solo cambios');
   assert.ok(rawHtml.includes('comment-bubble-btn'), 'Debe incluir burbujas colapsables de comentarios');
   assert.ok(rawHtml.includes('refreshFeedbackFromDisk'), 'Debe refrescar feedback automáticamente al guardar');
@@ -963,7 +983,11 @@ test('Integración Ronda 2 real: despues/ vs despues_2/ con feedback/*.json reub
       if (entry.isDirectory()) {
         out.push(...walkRel(full, rel));
       } else if (entry.isFile()) {
-        out.push({ relativePath: rel, text: fs.readFileSync(full, 'utf8') });
+        if (FolderLoader.isImageFile(rel)) {
+          out.push({ relativePath: rel, isAsset: true, dataUrl: 'data:image/png;base64,' + fs.readFileSync(full).toString('base64') });
+        } else {
+          out.push({ relativePath: rel, text: fs.readFileSync(full, 'utf8') });
+        }
       }
     }
     return out;
@@ -1105,4 +1129,86 @@ test('FeedbackManager v1.2: sugerencias (suggestion), anchor.quote, exportAiRevi
   const reloc = CommentRelocator.relocateCommentForFile(reloadedC1, splitFile);
   assert.equal(reloc.status, 'relocated');
   assert.equal(reloc.lineNumber, 5);
+});
+
+test('Imágenes en Visual Markdown: FolderLoader assets, rutas relativas, <img ...>, XSS, diff visual y Snapshot', () => {
+  assert.equal(FolderLoader.isImageFile('img/diagrama.png'), true);
+  assert.equal(FolderLoader.isImageFile('assets/logo.SVG'), true);
+  assert.equal(FolderLoader.isImageFile('doc.md'), false);
+  assert.equal(FolderLoader.isIgnoredPath('antes/img/diagrama.png'), false);
+
+  const imgBefore = 'data:image/png;base64,AAAA_BEFORE';
+  const imgAfter = 'data:image/png;base64,BBBB_AFTER';
+  const sharedSvg = 'data:image/svg+xml;base64,CCCC_SHARED';
+
+  const bundle = FolderLoader.classifyBundleEntries([
+    { relativePath: 'antes/guias/manual.md', text: '# Manual\n\n![Arquitectura](../img/arq_v1.png)\n\n![Igual](img/estable.png)' },
+    { relativePath: 'despues/guias/manual.md', text: '# Manual\n\n![Arquitectura](../img/arq_v2.png)\n\n![Igual](img/estable.png)' },
+    { relativePath: 'antes/img/arq_v1.png', isAsset: true, dataUrl: imgBefore },
+    { relativePath: 'despues/img/arq_v2.png', isAsset: true, dataUrl: imgAfter },
+    { relativePath: 'antes/guias/img/estable.png', isAsset: true, dataUrl: imgBefore },
+    { relativePath: 'despues/guias/img/estable.png', isAsset: true, dataUrl: imgAfter },
+    { relativePath: 'assets/logo_corp.svg', isAsset: true, dataUrl: sharedSvg }
+  ]);
+
+  assert.equal(bundle.beforeAssets['img/arq_v1.png'], imgBefore);
+  assert.equal(bundle.afterAssets['img/arq_v2.png'], imgAfter);
+  assert.equal(bundle.sharedAssets['assets/logo_corp.svg'], sharedSvg);
+  assert.equal(bundle.beforeMap['img/arq_v1.png'], undefined, 'Las imágenes no deben entrar en diffs de texto');
+
+  const ctx = {
+    docPath: 'guias/manual.md',
+    beforeAssets: bundle.beforeAssets,
+    afterAssets: bundle.afterAssets,
+    sharedAssets: bundle.sharedAssets
+  };
+
+  // Resolución de rutas relativas, externas y seguridad XSS
+  assert.equal(MarkdownVisualDiff.resolveImageSrc('../img/arq_v2.png', ctx).src, imgAfter);
+  assert.equal(MarkdownVisualDiff.resolveImageSrc('../../assets/logo_corp.svg', ctx).src, sharedSvg);
+  assert.equal(MarkdownVisualDiff.resolveImageSrc('https://example.com/foto.png', ctx).src, 'https://example.com/foto.png');
+  assert.equal(MarkdownVisualDiff.resolveImageSrc('javascript:alert(1)', ctx).found, false);
+  assert.equal(MarkdownVisualDiff.resolveImageSrc('data:text/html,<script>1</script>', ctx).found, false);
+
+  // Renderizado inline: ![](), <img ...> seguro sin onerror, nombres con _ y placeholder si falta
+  const htmlMd = MarkdownVisualDiff.renderInlineMarkdown('Logo: ![Logo](../../assets/logo_corp.svg "Marca")', ctx);
+  assert.ok(htmlMd.includes('<img class="md-inline-img" src="' + sharedSvg + '" alt="Logo"'), 'Debe renderizar imagen resuelta');
+  assert.ok(!htmlMd.includes('<em>'), 'Guiones bajos en ruta no deben interpretarse como cursiva');
+
+  const htmlTag = MarkdownVisualDiff.renderInlineMarkdown('<img src="../img/arq_v2.png" alt="Arq" width="320" onerror="alert(1)">', ctx);
+  assert.ok(htmlTag.includes('<img class="md-inline-img" src="' + imgAfter + '"') && htmlTag.includes('width="320"'));
+  assert.ok(!htmlTag.includes('onerror') && !htmlTag.includes('alert(1)'));
+
+  const htmlMissing = MarkdownVisualDiff.renderInlineMarkdown('![Falta](no_existe.png)', ctx);
+  assert.ok(htmlMissing.includes('md-img-missing'));
+
+  // Diff visual cuando cambia ruta (v1 -> v2) Y cuando cambia el binario con la misma ruta
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(
+    bundle.beforeMap['guias/manual.md'],
+    bundle.afterMap['guias/manual.md'],
+    ctx
+  );
+  const pathChangedBlock = blocks.find((b) => b.excerpt.includes('arq_v2.png'));
+  assert.equal(pathChangedBlock.status, 'modified');
+  assert.ok(pathChangedBlock.html.includes('md-img-diff-grid'));
+  assert.ok(pathChangedBlock.html.includes(imgBefore) && pathChangedBlock.html.includes(imgAfter));
+
+  const binaryChangedBlock = blocks.find((b) => b.excerpt.includes('estable.png'));
+  assert.equal(binaryChangedBlock.status, 'modified', 'Cambio binario bajo misma ruta debe marcarse modified');
+  assert.ok(binaryChangedBlock.html.includes('md-img-diff-grid'));
+
+  // Round-trip en SnapshotExporter conserva assets
+  const snapHtml = SnapshotExporter.buildSnapshotHtml(rawHtml, {
+    schemaVersion: '1.0',
+    beforeLabel: 'antes',
+    afterLabel: 'despues',
+    beforeMap: toHost(bundle.beforeMap),
+    afterMap: toHost(bundle.afterMap),
+    beforeAssets: toHost(bundle.beforeAssets),
+    afterAssets: toHost(bundle.afterAssets),
+    sharedAssets: toHost(bundle.sharedAssets),
+    feedback: null
+  });
+  const extractedSnap = SnapshotExporter.parseEmbeddedSnapshotFromHtml(snapHtml);
+  assert.equal(extractedSnap.afterAssets['img/arq_v2.png'], imgAfter);
 });
