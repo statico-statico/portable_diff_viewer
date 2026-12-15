@@ -1669,3 +1669,67 @@ test('Regresión: Myers canónico (delete antes de insert) empareja cita L23 y l
   assert.ok(orderedListBlk.html.includes('<ins class="md-ins">48') && orderedListBlk.html.includes('laborables'));
   assert.equal(blocks.filter((b) => b.excerpt.includes('Acceder al portal')).length, 1);
 });
+
+test('Integración: muestras cubren renombrado, todos los callouts, frontmatter, listas anidadas, código y procedencia IA', () => {
+  function walkDisk(dir, prefix) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) out.push(...walkDisk(full, rel));
+      else if (entry.isFile()) {
+        if (FolderLoader.isImageFile(rel)) {
+          out.push({ relativePath: rel, isAsset: true, dataUrl: 'data:image/png;base64,' + fs.readFileSync(full).toString('base64') });
+        } else {
+          out.push({ relativePath: rel, text: fs.readFileSync(full, 'utf8') });
+        }
+      }
+    }
+    return out;
+  }
+
+  const bundle = FolderLoader.classifyBundleEntries([
+    ...walkDisk(path.join(PROJECT_DIR, 'antes'), 'antes'),
+    ...walkDisk(path.join(PROJECT_DIR, 'despues'), 'despues'),
+    ...walkDisk(path.join(PROJECT_DIR, 'feedback'), 'feedback')
+  ]);
+
+  const cmp = FolderLoader.computeComparison(bundle.beforeMap, bundle.afterMap, { includeNonMd: false });
+  const byPath = Object.fromEntries(cmp.files.map((f) => [f.path, f]));
+
+  const renamed = byPath['politicas/normativa-trabajo-remoto.md'];
+  assert.ok(renamed, 'Debe incluir politicas/normativa-trabajo-remoto.md');
+  assert.equal(renamed.status, 'renamed');
+  assert.equal(renamed.oldPath, 'protocolo-teletrabajo.md');
+
+  const showcase = byPath['guias/guia-capacidades-markdown.md'];
+  assert.ok(showcase && showcase.status === 'modified');
+  const blks = MarkdownVisualDiff.diffMarkdownBlocks(showcase.oldText, showcase.newText, {
+    docPath: showcase.path,
+    beforeAssets: bundle.beforeAssets,
+    afterAssets: bundle.afterAssets,
+    sharedAssets: bundle.sharedAssets
+  });
+  const htmlAll = blks.map((b) => b.html).join('\n');
+  assert.equal(blks[0].type, 'frontmatter');
+  assert.equal(blks[0].status, 'modified');
+  for (const cType of ['note', 'tip', 'important', 'warning', 'caution']) {
+    assert.ok(htmlAll.includes(`md-callout-${cType}`), `Debe renderizar callout ${cType}`);
+  }
+  assert.ok(htmlAll.includes('<strong>') && htmlAll.includes('<code>') && htmlAll.includes('href="https://docs.ejemplo.com/estandares"'));
+  assert.ok(htmlAll.includes('md-code-diff') && htmlAll.includes('md-code-lang'));
+  assert.ok(htmlAll.includes('<ul>') && htmlAll.includes('<ol>'));
+  assert.ok(htmlAll.includes('<img class="md-inline-img"'));
+
+  const toc = MarkdownVisualDiff.extractToc(blks, {}, () => false);
+  assert.ok(toc.length >= 6 && toc.some((e) => e.level === 4), 'TOC debe incluir niveles jerárquicos hasta ####');
+
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Tester' });
+  mgr.importFeedbackPayloads(bundle.feedbackJsonEntries.map((f) => ({ filename: f.filename, data: f.rawText })));
+  assert.ok(mgr.getAuthors().includes('Elena Torres'));
+  assert.ok(mgr.getAuthors().includes('Asistente IA'));
+  assert.equal(mgr.isCommentResolved('cmt_sample_elena_3'), true);
+  const aiRep = mgr.getReplies('cmt_sample_elena_1').find((r) => r.id === 'cmt_sample_ai_reply_1');
+  assert.ok(aiRep && aiRep.origin === 'ai' && aiRep.round === 2);
+  assert.ok(mgr.getComments({ file: 'protocolo-teletrabajo.md', onlyRoot: true }).length >= 1);
+});

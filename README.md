@@ -33,7 +33,7 @@ portable_diff_analycer/
    - Se cargarán automáticamente `antes/`, `despues/` y todos los ficheros `.json` que existan dentro de `feedback/`.
    - También puedes revisar **1 archivo suelto o una carpeta sin `antes/`** (**Modo borrador v1**), o usar **📄↔📄 Comparar 2 archivos** directamente desde la pantalla inicial.
 3. **Revisar los cambios**
-   - **Visual Markdown:** muestra el documento con formato (títulos, listas anidadas, frontmatter YAML, callouts `> [!NOTE]`, bloques de código con diff por líneas, tablas e **imágenes incrustadas** por ruta relativa con comparativa visual Antes/Después y ampliación al hacer clic), índice de secciones desplegable (**📑 Índice**) y submodo **Control de cambios / Vista final limpia**.
+   - **Visual Markdown:** muestra el documento con formato (títulos, listas anidadas, frontmatter YAML, callouts `> [!NOTE]`, bloques de código con diff por líneas, tablas e **imágenes incrustadas** por ruta relativa con comparativa visual Antes/Después y ampliación al hacer clic), índice de secciones desplegable (**📑 Índice**) y submodo **Control de cambios / Vista final limpia** (puedes ver todas estas capacidades juntas en el archivo de muestra `guias/guia-capacidades-markdown.md` y un renombrado/movido en `politicas/normativa-trabajo-remoto.md`).
    - **Lado a lado / Unificado:** vista técnica tipo Git con líneas `+` en verde, `-` en rojo y resaltado por palabra. Detecta automáticamente archivos **renombrados o movidos**.
    - Por defecto se muestran solo archivos `.md` / `.markdown`. Activa **"Incluir otros textos"** en la barra superior si quieres ver también `.txt`, `.csv`, `.json`, etc.
 4. **Comentar, proponer cambios, responder y resolver hilos**
