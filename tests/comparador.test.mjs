@@ -1636,3 +1636,36 @@ test('Fase 3: procedencia IA (origin/round), exportUnifiedDiff y exportCriticMar
   assert.ok(critic.includes('{~~Plazo de 10 días.~>Plazo de 15 días.~~}'));
   assert.ok(critic.includes('{>>Ana Gómez [SUGERENCIA]: Subir a 15 días. | Propuesta: "15 días"<<}'));
 });
+
+test('Regresión: Myers canónico (delete antes de insert) empareja cita L23 y lista L27 en politica-vacaciones.md', () => {
+  const oldMd = fs.readFileSync(path.join(PROJECT_DIR, 'antes', 'politica-vacaciones.md'), 'utf8');
+  const newMd = fs.readFileSync(path.join(PROJECT_DIR, 'despues', 'politica-vacaciones.md'), 'utf8');
+
+  const oldBlocks = MarkdownVisualDiff.parseMarkdownBlocks(oldMd);
+  const newBlocks = MarkdownVisualDiff.parseMarkdownBlocks(newMd);
+  const edits = DiffEngine._myersRaw(
+    oldBlocks.map((b) => `${b.type}:${b.raw}`),
+    newBlocks.map((b) => `${b.type}:${b.raw}`),
+    (a, b) => a === b
+  );
+  for (let i = 1; i < edits.length; i++) {
+    assert.ok(
+      !(edits[i - 1].type === 'insert' && edits[i].type === 'delete'),
+      'myersRaw no debe emitir insert seguido inmediatamente de delete sin equal intermedio'
+    );
+  }
+
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(oldMd, newMd);
+  const quoteBlk = blocks.find((b) => b.type === 'blockquote');
+  assert.ok(quoteBlk, 'Debe existir bloque blockquote');
+  assert.equal(quoteBlk.status, 'modified', 'La cita L23 debe marcarse como modificada, no añadida+eliminada');
+  assert.ok(quoteBlk.html.includes('md-del') && quoteBlk.html.includes('md-ins'));
+  assert.equal(blocks.filter((b) => b.type === 'blockquote').length, 1);
+
+  const orderedListBlk = blocks.find((b) => b.type === 'list' && b.excerpt.includes('Acceder al portal'));
+  assert.ok(orderedListBlk, 'Debe existir la lista ordenada del procedimiento');
+  assert.equal(orderedListBlk.status, 'modified', 'La lista L27 debe marcarse como modificada con diff inline');
+  assert.ok(orderedListBlk.html.includes('<del class="md-del">72 horas</del>') || orderedListBlk.html.includes('72'));
+  assert.ok(orderedListBlk.html.includes('<ins class="md-ins">48') && orderedListBlk.html.includes('laborables'));
+  assert.equal(blocks.filter((b) => b.excerpt.includes('Acceder al portal')).length, 1);
+});

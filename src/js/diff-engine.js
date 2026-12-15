@@ -155,6 +155,28 @@
       }
     }
 
+    function canonicalizeEditOrder(edits) {
+      if (!edits || edits.length < 2) return edits;
+      var res = [];
+      var i = 0;
+      while (i < edits.length) {
+        if (edits[i].type === 'equal') {
+          res.push(edits[i++]);
+          continue;
+        }
+        var dels = [];
+        var inss = [];
+        while (i < edits.length && edits[i].type !== 'equal') {
+          if (edits[i].type === 'delete') dels.push(edits[i]);
+          else inss.push(edits[i]);
+          i++;
+        }
+        for (var d = 0; d < dels.length; d++) res.push(dels[d]);
+        for (var ins = 0; ins < inss.length; ins++) res.push(inss[ins]);
+      }
+      return res;
+    }
+
     function myersRaw(a, b, eqFn) {
       var n = a.length;
       var m = b.length;
@@ -197,7 +219,7 @@
       for (var k = 0; k < suffixCount; k++) {
         out.push({ type: 'equal', aIndex: aEnd + k, bIndex: bEnd + k });
       }
-      return out;
+      return canonicalizeEditOrder(out);
     }
 
     // Safe fallback for gigantic divergent files exceeding MAX_D
