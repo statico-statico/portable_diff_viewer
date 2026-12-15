@@ -789,6 +789,59 @@
       return items;
     }
 
+    function exportUnifiedDiff(file, opts) {
+      if (!file) return '';
+      var o = opts || {};
+      var ctx = typeof o.contextLines === 'number' ? o.contextLines : 3;
+      var ops = file.ops || diffLines(file.oldText || '', file.newText || '');
+      var hasChanges = ops.some(function (op) { return op.type !== 'equal'; });
+      if (!hasChanges) return '';
+
+      var hunks = buildHunks(ops, ctx);
+      var oldLabel = file.status === 'added' ? '/dev/null' : ('a/' + (file.oldPath || file.path));
+      var newLabel = file.status === 'deleted' ? '/dev/null' : ('b/' + file.path);
+      var out = ['--- ' + oldLabel, '+++ ' + newLabel];
+
+      function emitHunk(hunkOps) {
+        if (!hunkOps || hunkOps.length === 0) return;
+        var oldCount = 0;
+        var newCount = 0;
+        var oldStart = null;
+        var newStart = null;
+        for (var i = 0; i < hunkOps.length; i++) {
+          var op = hunkOps[i];
+          if (op.type !== 'insert') {
+            if (oldStart === null && op.oldLine != null) oldStart = op.oldLine;
+            oldCount++;
+          }
+          if (op.type !== 'delete') {
+            if (newStart === null && op.newLine != null) newStart = op.newLine;
+            newCount++;
+          }
+        }
+        if (oldStart === null) oldStart = oldCount === 0 ? 0 : 1;
+        if (newStart === null) newStart = newCount === 0 ? 0 : 1;
+        out.push('@@ -' + oldStart + ',' + oldCount + ' +' + newStart + ',' + newCount + ' @@');
+        for (var j = 0; j < hunkOps.length; j++) {
+          var item = hunkOps[j];
+          var prefix = item.type === 'delete' ? '-' : (item.type === 'insert' ? '+' : ' ');
+          out.push(prefix + item.text);
+        }
+      }
+
+      var cur = [];
+      for (var k = 0; k < hunks.length; k++) {
+        if (hunks[k].type === 'op') {
+          cur.push(hunks[k].op);
+        } else {
+          emitHunk(cur);
+          cur = [];
+        }
+      }
+      emitHunk(cur);
+      return out.join('\n');
+    }
+
     return {
       normalizeLineEndings: normalizeLineEndings,
       diffLines: diffLines,
@@ -798,6 +851,7 @@
       buildHunks: buildHunks,
       buildSplitRows: buildSplitRows,
       buildSplitHunks: buildSplitHunks,
+      exportUnifiedDiff: exportUnifiedDiff,
       matchDeleteInsertBlock: matchDeleteInsertBlock,
       _myersRaw: myersRaw
     };

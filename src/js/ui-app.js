@@ -614,7 +614,8 @@
       var resInfo = feedbackMgr.getCommentResolution(comment.id);
       var isResolved = resInfo.status === 'resolved';
       var card = document.createElement('div');
-      card.className = 'comment-card' + (isResolved ? ' is-resolved' : '');
+      var isAiOrigin = comment.origin === 'ai';
+      card.className = 'comment-card' + (isResolved ? ' is-resolved' : '') + (isAiOrigin ? ' is-ai' : '');
 
       var head = document.createElement('div');
       head.className = 'comment-head';
@@ -633,6 +634,18 @@
       dateSpan.textContent = comment.lineNumber ? 'Línea ' + comment.lineNumber : 'Archivo';
 
       meta.appendChild(catSpan);
+      if (isAiOrigin) {
+        var aiBadge = document.createElement('span');
+        aiBadge.className = 'origin-badge is-ai';
+        aiBadge.textContent = '🤖 IA';
+        meta.appendChild(aiBadge);
+      }
+      if (comment.round) {
+        var roundBadge = document.createElement('span');
+        roundBadge.className = 'round-badge';
+        roundBadge.textContent = 'Ronda ' + comment.round;
+        meta.appendChild(roundBadge);
+      }
       meta.appendChild(authStrong);
       meta.appendChild(dateSpan);
 
@@ -798,15 +811,24 @@
 
       // Nested replies
       var replies = feedbackMgr.getReplies(comment.id);
+      if (!isResolved && replies.length > 0 && replies[replies.length - 1].origin === 'ai') {
+        var aiBanner = document.createElement('div');
+        aiBanner.className = 'ai-pending-banner';
+        aiBanner.textContent = '🤖 Respondido por IA — verifica el cambio y marca ✓ Resuelto';
+        card.appendChild(aiBanner);
+      }
       if (replies.length > 0 || appState.replyingToId === comment.id) {
         var repWrap = document.createElement('div');
         repWrap.className = 'comment-replies';
         replies.forEach(function (rp) {
+          var rpIsAi = rp.origin === 'ai';
           var rc = document.createElement('div');
-          rc.className = 'reply-card';
+          rc.className = 'reply-card' + (rpIsAi ? ' is-ai' : '');
+          var aiTag = rpIsAi ? ' <span class="origin-badge is-ai">🤖 IA</span>' : '';
+          var rndTag = rp.round ? ' <span class="round-badge">Ronda ' + rp.round + '</span>' : '';
           rc.innerHTML =
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:2px;">' +
-              '<span><strong>' + MarkdownVisualDiff.escapeHtml(rp.author) + '</strong> <span style="font-size:11px;color:var(--text-subtle);">respondió</span></span>' +
+              '<span><strong>' + MarkdownVisualDiff.escapeHtml(rp.author) + '</strong>' + aiTag + rndTag + ' <span style="font-size:11px;color:var(--text-subtle);">respondió</span></span>' +
               '<button type="button" class="btn btn-sm" style="padding:1px 6px;font-size:11px;">Eliminar</button>' +
             '</div>' +
             '<div style="white-space:pre-wrap;">' + MarkdownVisualDiff.escapeHtml(rp.text) + '</div>';
@@ -2924,7 +2946,7 @@
 
       var tbody = $('summary-table-body');
       tbody.innerHTML = '';
-      var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
+      var statusMap = { modified: 'Modificado', renamed: 'Renombrado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
 
       lastSummaryData.rows.forEach(function (r) {
         var tr = document.createElement('tr');
@@ -2987,13 +3009,36 @@
 
     // AI Revision Export Modal
     function refreshAiExportPreview() {
-      var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'markdown';
-      $('chk-ai-include-protocol').disabled = fmt === 'json';
+      var fmt = $('sel-ai-format').value;
+      var onlyOpen = $('chk-ai-only-open').checked;
+      $('chk-ai-include-protocol').disabled = fmt !== 'markdown';
+      $('chk-ai-include-approvals').disabled = fmt === 'unified_diff' || fmt === 'criticmarkup';
+      if (fmt === 'criticmarkup') {
+        var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+        if (!activeF) {
+          $('ai-export-preview').value = 'Selecciona un archivo en el panel izquierdo para exportarlo en CriticMarkup.';
+          return;
+        }
+        var fComments = getCommentsForComparisonFile(activeF, { onlyRoot: true });
+        var rMap = CommentRelocator.relocateCommentsForFile(fComments, activeF);
+        $('ai-export-preview').value = FeedbackManager.exportCriticMarkup(activeF, fComments, rMap, {
+          onlyOpen: onlyOpen,
+          isResolvedFn: feedbackMgr.isCommentResolved
+        });
+        return;
+      }
+      if (fmt === 'unified_diff') {
+        var files = (appState.comparison ? appState.comparison.files : []).filter(function (f) { return f.status !== 'unchanged'; });
+        var patches = files.map(function (f) { return DiffEngine.exportUnifiedDiff(f); }).filter(Boolean);
+        $('ai-export-preview').value = patches.length > 0 ? patches.join('\n\n') : '# No hay diferencias que exportar.';
+        return;
+      }
+      var normFmt = fmt === 'json' ? 'json' : 'markdown';
       $('ai-export-preview').value = feedbackMgr.exportAiRevisionPack({
-        onlyOpen: $('chk-ai-only-open').checked,
+        onlyOpen: onlyOpen,
         includeApprovals: $('chk-ai-include-approvals').checked,
         includeProtocol: $('chk-ai-include-protocol').checked,
-        format: fmt,
+        format: normFmt,
         reportMeta: appState.reportMeta || {}
       });
     }
@@ -3015,27 +3060,33 @@
     $('btn-close-ai-export').addEventListener('click', function () { $('modal-ai-export').classList.add('hidden'); });
     $('btn-close-ai-export-footer').addEventListener('click', function () { $('modal-ai-export').classList.add('hidden'); });
 
+    function getAiExportFileSpec() {
+      var fmt = $('sel-ai-format').value;
+      if (fmt === 'json') return { ext: 'json', mime: 'application/json;charset=utf-8' };
+      if (fmt === 'criticmarkup') return { ext: 'critic.md', mime: 'text/markdown;charset=utf-8' };
+      if (fmt === 'unified_diff') return { ext: 'diff', mime: 'text/plain;charset=utf-8' };
+      return { ext: 'md', mime: 'text/markdown;charset=utf-8' };
+    }
+
     $('btn-ai-copy').addEventListener('click', function () {
       var txt = $('ai-export-preview').value;
+      var spec = getAiExportFileSpec();
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(txt).then(function () {
           showToast('Paquete de revisión IA copiado al portapapeles.');
         }).catch(function () {
-          var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
-          downloadTextFile('revision_ia.' + fmt, txt, 'text/plain;charset=utf-8');
+          downloadTextFile('revision_ia.' + spec.ext, txt, spec.mime);
         });
       } else {
-        var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
-        downloadTextFile('revision_ia.' + fmt, txt, 'text/plain;charset=utf-8');
+        downloadTextFile('revision_ia.' + spec.ext, txt, spec.mime);
       }
     });
 
     $('btn-ai-download').addEventListener('click', function () {
       var txt = $('ai-export-preview').value;
-      var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
+      var spec = getAiExportFileSpec();
       var dateStr = new Date().toISOString().slice(0, 10);
-      var mime = fmt === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
-      downloadTextFile('revision_ia_' + dateStr + '.' + fmt, txt, mime);
+      downloadTextFile('revision_ia_' + dateStr + '.' + spec.ext, txt, spec.mime);
     });
 
     // Comments drawer & Import/Export

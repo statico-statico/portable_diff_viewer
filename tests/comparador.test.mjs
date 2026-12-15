@@ -1578,3 +1578,61 @@ test('Fase 2: detección de archivos renombrados/movidos sin falsos positivos en
   assert.equal(cmp.files.find((f) => f.path === 'otro-borrado.md').status, 'deleted');
   assert.equal(cmp.files.find((f) => f.path === 'docs/nuevo-manual.md').status, 'added');
 });
+
+test('Fase 3: procedencia IA (origin/round), exportUnifiedDiff y exportCriticMarkup', () => {
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Ana Gómez' });
+  const root = mgr.addComment({
+    file: 'doc.md',
+    scope: 'line',
+    side: 'after',
+    lineNumber: 2,
+    excerpt: 'Plazo de 10 días.',
+    anchor: { quote: { exact: '10 días', prefix: 'Plazo de ', suffix: '.' } },
+    category: 'suggestion',
+    text: 'Subir a 15 días.',
+    suggestion: { originalText: '10 días', proposedText: '15 días' }
+  });
+  assert.equal(root.origin, 'human');
+
+  const aiReply = mgr.addReply(root.id, {
+    author: 'Asistente IA',
+    round: 2,
+    text: 'Aplicado en la nueva versión.'
+  });
+  assert.equal(aiReply.origin, 'ai');
+  assert.equal(aiReply.round, 2);
+
+  const exportedJson = mgr.exportFeedbackJson({ onlyCurrentAuthor: false });
+  const repExp = exportedJson.comments.find((c) => c.id === aiReply.id);
+  assert.equal(repExp.origin, 'ai');
+  assert.equal(repExp.round, 2);
+
+  const aiPack = JSON.parse(mgr.exportAiRevisionPack({ format: 'json' }));
+  assert.equal(aiPack.files[0].threads[0].origin, 'human');
+  assert.equal(aiPack.files[0].threads[0].replies[0].origin, 'ai');
+  assert.equal(aiPack.files[0].threads[0].replies[0].round, 2);
+
+  const cmp = FolderLoader.computeComparison(
+    { 'doc.md': '# Título\nPlazo de 10 días.' },
+    { 'doc.md': '# Título\nPlazo de 15 días.' }
+  );
+  const fObj = cmp.files[0];
+  const udiff = DiffEngine.exportUnifiedDiff(fObj);
+  assert.ok(udiff.includes('--- a/doc.md'));
+  assert.ok(udiff.includes('+++ b/doc.md'));
+  assert.ok(udiff.includes('-Plazo de 10 días.'));
+  assert.ok(udiff.includes('+Plazo de 15 días.'));
+
+  // CriticMarkup export on equal + substituted lines with inline quote comment
+  const critic = FeedbackManager.exportCriticMarkup(
+    {
+      path: 'doc.md',
+      ops: DiffEngine.diffLines('# Título\nPlazo de 10 días.', '# Título\nPlazo de 15 días.')
+    },
+    [root],
+    null,
+    { onlyOpen: true, isResolvedFn: mgr.isCommentResolved }
+  );
+  assert.ok(critic.includes('{~~Plazo de 10 días.~>Plazo de 15 días.~~}'));
+  assert.ok(critic.includes('{>>Ana Gómez [SUGERENCIA]: Subir a 15 días. | Propuesta: "15 días"<<}'));
+});

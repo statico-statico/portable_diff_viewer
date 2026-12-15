@@ -1191,6 +1191,42 @@
     opacity: 0.76;
     border-color: var(--add-border);
   }
+  .comment-card.is-ai {
+    border-left: 3px solid #8250df;
+  }
+  .reply-card.is-ai {
+    border-left: 3px solid #8250df;
+  }
+  .origin-badge.is-ai {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--cat-question-bg);
+    color: var(--cat-question-fg);
+  }
+  .round-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: var(--surface-2);
+    color: var(--text-muted);
+  }
+  .ai-pending-banner {
+    margin-top: 6px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--cat-question-bg);
+    color: var(--cat-question-fg);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
   .comment-card:last-child { margin-bottom: 0; }
   .comment-replies {
     margin-top: 8px;
@@ -2063,6 +2099,8 @@
       <select id="sel-ai-format" style="margin-left:auto;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface);font-size:12px;">
         <option value="markdown">Markdown (Prompt IA)</option>
         <option value="json">JSON estructurado</option>
+        <option value="criticmarkup">CriticMarkup (.critic.md · archivo activo)</option>
+        <option value="unified_diff">Unified Diff (.diff · cambios)</option>
       </select>
     </div>
     <textarea id="ai-export-preview" readonly rows="16" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-family:var(--font-mono);font-size:12px;resize:vertical;"></textarea>
@@ -2906,6 +2944,59 @@
       return items;
     }
 
+    function exportUnifiedDiff(file, opts) {
+      if (!file) return '';
+      var o = opts || {};
+      var ctx = typeof o.contextLines === 'number' ? o.contextLines : 3;
+      var ops = file.ops || diffLines(file.oldText || '', file.newText || '');
+      var hasChanges = ops.some(function (op) { return op.type !== 'equal'; });
+      if (!hasChanges) return '';
+
+      var hunks = buildHunks(ops, ctx);
+      var oldLabel = file.status === 'added' ? '/dev/null' : ('a/' + (file.oldPath || file.path));
+      var newLabel = file.status === 'deleted' ? '/dev/null' : ('b/' + file.path);
+      var out = ['--- ' + oldLabel, '+++ ' + newLabel];
+
+      function emitHunk(hunkOps) {
+        if (!hunkOps || hunkOps.length === 0) return;
+        var oldCount = 0;
+        var newCount = 0;
+        var oldStart = null;
+        var newStart = null;
+        for (var i = 0; i < hunkOps.length; i++) {
+          var op = hunkOps[i];
+          if (op.type !== 'insert') {
+            if (oldStart === null && op.oldLine != null) oldStart = op.oldLine;
+            oldCount++;
+          }
+          if (op.type !== 'delete') {
+            if (newStart === null && op.newLine != null) newStart = op.newLine;
+            newCount++;
+          }
+        }
+        if (oldStart === null) oldStart = oldCount === 0 ? 0 : 1;
+        if (newStart === null) newStart = newCount === 0 ? 0 : 1;
+        out.push('@@ -' + oldStart + ',' + oldCount + ' +' + newStart + ',' + newCount + ' @@');
+        for (var j = 0; j < hunkOps.length; j++) {
+          var item = hunkOps[j];
+          var prefix = item.type === 'delete' ? '-' : (item.type === 'insert' ? '+' : ' ');
+          out.push(prefix + item.text);
+        }
+      }
+
+      var cur = [];
+      for (var k = 0; k < hunks.length; k++) {
+        if (hunks[k].type === 'op') {
+          cur.push(hunks[k].op);
+        } else {
+          emitHunk(cur);
+          cur = [];
+        }
+      }
+      emitHunk(cur);
+      return out.join('\n');
+    }
+
     return {
       normalizeLineEndings: normalizeLineEndings,
       diffLines: diffLines,
@@ -2915,6 +3006,7 @@
       buildHunks: buildHunks,
       buildSplitRows: buildSplitRows,
       buildSplitHunks: buildSplitHunks,
+      exportUnifiedDiff: exportUnifiedDiff,
       matchDeleteInsertBlock: matchDeleteInsertBlock,
       _myersRaw: myersRaw
     };
@@ -4966,10 +5058,24 @@
         };
       }
 
+      function inferOrigin(explicitOrigin, author) {
+        if (explicitOrigin === 'ai' || explicitOrigin === 'human') return explicitOrigin;
+        if (/^(asistente\s*ia|ai\s*assistant|claude|copilot|cursor|codex|antigravity)/i.test(String(author || '').trim())) {
+          return 'ai';
+        }
+        return 'human';
+      }
+
+      function normalizeRound(raw) {
+        if (typeof raw === 'number' && isFinite(raw) && raw >= 1) return Math.floor(raw);
+        return null;
+      }
+
       function addComment(data) {
         var now = new Date().toISOString();
         var isReply = !!data.parentId;
         var cat = isReply ? 'reply' : (CATEGORIES[data.category] ? data.category : 'suggestion');
+        var authorName = String(data.author || state.author || 'Anónimo').trim() || 'Anónimo';
         var comment = {
           id: data.id || ('cmt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
           parentId: data.parentId || null,
@@ -4982,7 +5088,9 @@
           anchor: data.anchor || null,
           suggestion: isReply ? null : normalizeSuggestion(data.suggestion),
           category: cat,
-          author: String(data.author || state.author || 'Anónimo').trim() || 'Anónimo',
+          author: authorName,
+          origin: inferOrigin(data.origin, authorName),
+          round: normalizeRound(data.round),
           text: String(data.text || '').trim(),
           createdAt: now,
           updatedAt: now
@@ -5006,6 +5114,8 @@
           blockIndex: parent.blockIndex,
           excerpt: parent.excerpt,
           author: (patch && patch.author) || state.author,
+          origin: patch && patch.origin,
+          round: patch && patch.round,
           text: (patch && patch.text) || ''
         });
       }
@@ -5262,6 +5372,7 @@
             var inc = data.comments[c];
             if (!inc || !inc.id || typeof inc.text !== 'string') continue;
             if (state.deletedIds.has(String(inc.id))) continue;
+            var incAuthor = String(inc.author || data.reviewer || 'Anónimo');
             var normalized = {
               id: String(inc.id),
               parentId: inc.parentId ? String(inc.parentId) : null,
@@ -5274,7 +5385,9 @@
               anchor: inc.anchor || null,
               suggestion: inc.parentId ? null : normalizeSuggestion(inc.suggestion),
               category: inc.parentId ? 'reply' : (CATEGORIES[inc.category] ? inc.category : 'suggestion'),
-              author: String(inc.author || data.reviewer || 'Anónimo'),
+              author: incAuthor,
+              origin: inferOrigin(inc.origin, incAuthor),
+              round: normalizeRound(inc.round),
               text: String(inc.text),
               createdAt: inc.createdAt || new Date().toISOString(),
               updatedAt: inc.updatedAt || inc.createdAt || new Date().toISOString()
@@ -5479,6 +5592,8 @@
                 return {
                   id: rp.id,
                   author: rp.author,
+                  origin: inferOrigin(rp.origin, rp.author),
+                  round: normalizeRound(rp.round),
                   text: rp.text,
                   createdAt: rp.createdAt
                 };
@@ -5489,6 +5604,8 @@
                 severity: severityTag[c.category] || c.category.toUpperCase(),
                 resolved: isCommentResolved(c.id),
                 author: c.author,
+                origin: inferOrigin(c.origin, c.author),
+                round: normalizeRound(c.round),
                 scope: c.scope,
                 side: c.side,
                 lineNumber: c.lineNumber,
@@ -5685,6 +5802,113 @@
       return lines.join('\n');
     }
 
+    function exportCriticMarkup(file, comments, relocMap, options) {
+      if (!file) return '';
+      var opts = options || {};
+      var onlyOpen = opts.onlyOpen !== false;
+      var isResolvedFn = typeof opts.isResolvedFn === 'function' ? opts.isResolvedFn : null;
+      var ops = file.ops || DiffEngine.diffLines(file.oldText || '', file.newText || '');
+      var rootComments = (comments || []).filter(function (c) {
+        if (c.parentId) return false;
+        if (onlyOpen && isResolvedFn && isResolvedFn(c.id)) return false;
+        return true;
+      });
+
+      var fileHeaderComments = [];
+      var byAfterLine = Object.create(null);
+      var byBeforeLine = Object.create(null);
+
+      rootComments.forEach(function (c) {
+        var r = relocMap && relocMap[c.id];
+        var side = (r && r.side) ? r.side : c.side;
+        var ln = (r && r.lineNumber) ? r.lineNumber : c.lineNumber;
+        if (c.scope === 'file' || !ln || (r && r.status === 'outdated')) {
+          fileHeaderComments.push(c);
+        } else if (side === 'before') {
+          if (!byBeforeLine[ln]) byBeforeLine[ln] = [];
+          byBeforeLine[ln].push(c);
+        } else {
+          if (!byAfterLine[ln]) byAfterLine[ln] = [];
+          byAfterLine[ln].push(c);
+        }
+      });
+
+      function formatCommentTag(c) {
+        var tag = (CATEGORIES[c.category] ? CATEGORIES[c.category].label : c.category).toUpperCase();
+        var msg = c.text || '';
+        if (c.suggestion && c.suggestion.proposedText) {
+          msg += (msg ? ' | ' : '') + 'Propuesta: "' + c.suggestion.proposedText + '"';
+        }
+        return '{>>' + c.author + ' [' + tag + ']: ' + msg.replace(/<<|>>/g, '') + '<<}';
+      }
+
+      function attachLineComments(lineText, lineComments) {
+        if (!lineComments || lineComments.length === 0) return lineText;
+        var result = lineText;
+        var suffixTags = [];
+        lineComments.forEach(function (c) {
+          var qExact = c.anchor && c.anchor.quote && c.anchor.quote.exact;
+          var tag = formatCommentTag(c);
+          if (qExact && result.indexOf(qExact) !== -1 && result.indexOf('{==' + qExact + '==}') === -1) {
+            result = result.replace(qExact, '{==' + qExact + '==}' + tag);
+          } else {
+            suffixTags.push(tag);
+          }
+        });
+        if (suffixTags.length > 0) {
+          result += ' ' + suffixTags.join(' ');
+        }
+        return result;
+      }
+
+      var lines = [];
+      fileHeaderComments.forEach(function (c) {
+        lines.push('{>>[Archivo] ' + c.author + ' [' + ((CATEGORIES[c.category] && CATEGORIES[c.category].label) || c.category).toUpperCase() + ']: ' + (c.text || '').replace(/<<|>>/g, '') + '<<}');
+      });
+
+      var idx = 0;
+      while (idx < ops.length) {
+        var op = ops[idx];
+        if (op.type === 'equal') {
+          var eqComments = (byAfterLine[op.newLine] || []).concat(byBeforeLine[op.oldLine] || []);
+          lines.push(attachLineComments(op.text, eqComments));
+          idx++;
+        } else if (op.type === 'delete') {
+          var dels = [];
+          var inss = [];
+          while (idx < ops.length && ops[idx].type === 'delete') { dels.push(ops[idx]); idx++; }
+          while (idx < ops.length && ops[idx].type === 'insert') { inss.push(ops[idx]); idx++; }
+          var paired = Math.min(dels.length, inss.length);
+          for (var p = 0; p < paired; p++) {
+            var sub = '{~~' + dels[p].text + '~>' + inss[p].text + '~~}';
+            var pComments = (byBeforeLine[dels[p].oldLine] || []).concat(byAfterLine[inss[p].newLine] || []);
+            if (pComments.length > 0) sub += ' ' + pComments.map(formatCommentTag).join(' ');
+            lines.push(sub);
+          }
+          for (var d = paired; d < dels.length; d++) {
+            var delStr = '{--' + dels[d].text + '--}';
+            var dComments = byBeforeLine[dels[d].oldLine] || [];
+            if (dComments.length > 0) delStr += ' ' + dComments.map(formatCommentTag).join(' ');
+            lines.push(delStr);
+          }
+          for (var ins = paired; ins < inss.length; ins++) {
+            var insStr = '{++' + inss[ins].text + '++}';
+            var iComments = byAfterLine[inss[ins].newLine] || [];
+            if (iComments.length > 0) insStr += ' ' + iComments.map(formatCommentTag).join(' ');
+            lines.push(insStr);
+          }
+        } else {
+          var addStr = '{++' + op.text + '++}';
+          var aComments = byAfterLine[op.newLine] || [];
+          if (aComments.length > 0) addStr += ' ' + aComments.map(formatCommentTag).join(' ');
+          lines.push(addStr);
+          idx++;
+        }
+      }
+
+      return lines.join('\n');
+    }
+
     return {
       CATEGORIES: CATEGORIES,
       AUTHOR_STORAGE_KEY: AUTHOR_STORAGE_KEY,
@@ -5694,6 +5918,7 @@
       computeScopeKey: computeScopeKey,
       exportStatusSummaryCsv: exportStatusSummaryCsv,
       exportStatusSummaryMarkdown: exportStatusSummaryMarkdown,
+      exportCriticMarkup: exportCriticMarkup,
       createManager: createManager
     };
   })();
@@ -6930,7 +7155,8 @@
       var resInfo = feedbackMgr.getCommentResolution(comment.id);
       var isResolved = resInfo.status === 'resolved';
       var card = document.createElement('div');
-      card.className = 'comment-card' + (isResolved ? ' is-resolved' : '');
+      var isAiOrigin = comment.origin === 'ai';
+      card.className = 'comment-card' + (isResolved ? ' is-resolved' : '') + (isAiOrigin ? ' is-ai' : '');
 
       var head = document.createElement('div');
       head.className = 'comment-head';
@@ -6949,6 +7175,18 @@
       dateSpan.textContent = comment.lineNumber ? 'Línea ' + comment.lineNumber : 'Archivo';
 
       meta.appendChild(catSpan);
+      if (isAiOrigin) {
+        var aiBadge = document.createElement('span');
+        aiBadge.className = 'origin-badge is-ai';
+        aiBadge.textContent = '🤖 IA';
+        meta.appendChild(aiBadge);
+      }
+      if (comment.round) {
+        var roundBadge = document.createElement('span');
+        roundBadge.className = 'round-badge';
+        roundBadge.textContent = 'Ronda ' + comment.round;
+        meta.appendChild(roundBadge);
+      }
       meta.appendChild(authStrong);
       meta.appendChild(dateSpan);
 
@@ -7114,15 +7352,24 @@
 
       // Nested replies
       var replies = feedbackMgr.getReplies(comment.id);
+      if (!isResolved && replies.length > 0 && replies[replies.length - 1].origin === 'ai') {
+        var aiBanner = document.createElement('div');
+        aiBanner.className = 'ai-pending-banner';
+        aiBanner.textContent = '🤖 Respondido por IA — verifica el cambio y marca ✓ Resuelto';
+        card.appendChild(aiBanner);
+      }
       if (replies.length > 0 || appState.replyingToId === comment.id) {
         var repWrap = document.createElement('div');
         repWrap.className = 'comment-replies';
         replies.forEach(function (rp) {
+          var rpIsAi = rp.origin === 'ai';
           var rc = document.createElement('div');
-          rc.className = 'reply-card';
+          rc.className = 'reply-card' + (rpIsAi ? ' is-ai' : '');
+          var aiTag = rpIsAi ? ' <span class="origin-badge is-ai">🤖 IA</span>' : '';
+          var rndTag = rp.round ? ' <span class="round-badge">Ronda ' + rp.round + '</span>' : '';
           rc.innerHTML =
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:2px;">' +
-              '<span><strong>' + MarkdownVisualDiff.escapeHtml(rp.author) + '</strong> <span style="font-size:11px;color:var(--text-subtle);">respondió</span></span>' +
+              '<span><strong>' + MarkdownVisualDiff.escapeHtml(rp.author) + '</strong>' + aiTag + rndTag + ' <span style="font-size:11px;color:var(--text-subtle);">respondió</span></span>' +
               '<button type="button" class="btn btn-sm" style="padding:1px 6px;font-size:11px;">Eliminar</button>' +
             '</div>' +
             '<div style="white-space:pre-wrap;">' + MarkdownVisualDiff.escapeHtml(rp.text) + '</div>';
@@ -9240,7 +9487,7 @@
 
       var tbody = $('summary-table-body');
       tbody.innerHTML = '';
-      var statusMap = { modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
+      var statusMap = { modified: 'Modificado', renamed: 'Renombrado', added: 'Añadido', deleted: 'Eliminado', unchanged: 'Sin cambios' };
 
       lastSummaryData.rows.forEach(function (r) {
         var tr = document.createElement('tr');
@@ -9303,13 +9550,36 @@
 
     // AI Revision Export Modal
     function refreshAiExportPreview() {
-      var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'markdown';
-      $('chk-ai-include-protocol').disabled = fmt === 'json';
+      var fmt = $('sel-ai-format').value;
+      var onlyOpen = $('chk-ai-only-open').checked;
+      $('chk-ai-include-protocol').disabled = fmt !== 'markdown';
+      $('chk-ai-include-approvals').disabled = fmt === 'unified_diff' || fmt === 'criticmarkup';
+      if (fmt === 'criticmarkup') {
+        var activeF = appState.comparison && appState.comparison.files.find(function (f) { return f.path === appState.activePath; });
+        if (!activeF) {
+          $('ai-export-preview').value = 'Selecciona un archivo en el panel izquierdo para exportarlo en CriticMarkup.';
+          return;
+        }
+        var fComments = getCommentsForComparisonFile(activeF, { onlyRoot: true });
+        var rMap = CommentRelocator.relocateCommentsForFile(fComments, activeF);
+        $('ai-export-preview').value = FeedbackManager.exportCriticMarkup(activeF, fComments, rMap, {
+          onlyOpen: onlyOpen,
+          isResolvedFn: feedbackMgr.isCommentResolved
+        });
+        return;
+      }
+      if (fmt === 'unified_diff') {
+        var files = (appState.comparison ? appState.comparison.files : []).filter(function (f) { return f.status !== 'unchanged'; });
+        var patches = files.map(function (f) { return DiffEngine.exportUnifiedDiff(f); }).filter(Boolean);
+        $('ai-export-preview').value = patches.length > 0 ? patches.join('\n\n') : '# No hay diferencias que exportar.';
+        return;
+      }
+      var normFmt = fmt === 'json' ? 'json' : 'markdown';
       $('ai-export-preview').value = feedbackMgr.exportAiRevisionPack({
-        onlyOpen: $('chk-ai-only-open').checked,
+        onlyOpen: onlyOpen,
         includeApprovals: $('chk-ai-include-approvals').checked,
         includeProtocol: $('chk-ai-include-protocol').checked,
-        format: fmt,
+        format: normFmt,
         reportMeta: appState.reportMeta || {}
       });
     }
@@ -9331,27 +9601,33 @@
     $('btn-close-ai-export').addEventListener('click', function () { $('modal-ai-export').classList.add('hidden'); });
     $('btn-close-ai-export-footer').addEventListener('click', function () { $('modal-ai-export').classList.add('hidden'); });
 
+    function getAiExportFileSpec() {
+      var fmt = $('sel-ai-format').value;
+      if (fmt === 'json') return { ext: 'json', mime: 'application/json;charset=utf-8' };
+      if (fmt === 'criticmarkup') return { ext: 'critic.md', mime: 'text/markdown;charset=utf-8' };
+      if (fmt === 'unified_diff') return { ext: 'diff', mime: 'text/plain;charset=utf-8' };
+      return { ext: 'md', mime: 'text/markdown;charset=utf-8' };
+    }
+
     $('btn-ai-copy').addEventListener('click', function () {
       var txt = $('ai-export-preview').value;
+      var spec = getAiExportFileSpec();
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(txt).then(function () {
           showToast('Paquete de revisión IA copiado al portapapeles.');
         }).catch(function () {
-          var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
-          downloadTextFile('revision_ia.' + fmt, txt, 'text/plain;charset=utf-8');
+          downloadTextFile('revision_ia.' + spec.ext, txt, spec.mime);
         });
       } else {
-        var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
-        downloadTextFile('revision_ia.' + fmt, txt, 'text/plain;charset=utf-8');
+        downloadTextFile('revision_ia.' + spec.ext, txt, spec.mime);
       }
     });
 
     $('btn-ai-download').addEventListener('click', function () {
       var txt = $('ai-export-preview').value;
-      var fmt = $('sel-ai-format').value === 'json' ? 'json' : 'md';
+      var spec = getAiExportFileSpec();
       var dateStr = new Date().toISOString().slice(0, 10);
-      var mime = fmt === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
-      downloadTextFile('revision_ia_' + dateStr + '.' + fmt, txt, mime);
+      downloadTextFile('revision_ia_' + dateStr + '.' + spec.ext, txt, spec.mime);
     });
 
     // Comments drawer & Import/Export

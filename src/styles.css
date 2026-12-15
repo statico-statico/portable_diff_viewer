@@ -1184,6 +1184,42 @@
     opacity: 0.76;
     border-color: var(--add-border);
   }
+  .comment-card.is-ai {
+    border-left: 3px solid #8250df;
+  }
+  .reply-card.is-ai {
+    border-left: 3px solid #8250df;
+  }
+  .origin-badge.is-ai {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--cat-question-bg);
+    color: var(--cat-question-fg);
+  }
+  .round-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: var(--surface-2);
+    color: var(--text-muted);
+  }
+  .ai-pending-banner {
+    margin-top: 6px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--cat-question-bg);
+    color: var(--cat-question-fg);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
   .comment-card:last-child { margin-bottom: 0; }
   .comment-replies {
     margin-top: 8px;

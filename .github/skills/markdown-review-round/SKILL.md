@@ -24,7 +24,23 @@ Use `.github/skills/markdown-review-round/scripts/review_round_helper.py` (Pytho
 
 - `export`: merges all `feedback/*.json` files (applying `deletedIds` tombstones and timestamp-merged `resolutions`) and outputs open threads grouped by file and severity (`md` or `json`).
 - `rotate`: rotates `despues/` → `antes/` in place by default (optionally archiving `antes/` first), or copies `despues/` → `despues_2/` when `--dry-run` is passed.
-- `write-ai-feedback`: writes `feedback/feedback_ai_assistant.json` (`schemaVersion: "1.2"`) linking replies by `parentId` to parent metadata while keeping `resolutions: {}`.
+- `apply-suggestions`: deterministically applies unambiguous `suggestion.originalText` -> `proposedText` replacements in `despues/` or `despues_2/` (supports `--dry-run`, `--include-resolved`, and `--format json|md`).
+- `write-ai-feedback`: writes `feedback/feedback_ai_assistant.json` (`schemaVersion: "1.2"`, `origin: "ai"`, optional `--round N`) linking replies by `parentId` to parent metadata while keeping `resolutions: {}`.
+
+### Optional Local MCP Server (`review_round_mcp.py`)
+
+For MCP-capable agents (Claude Code, Cursor, Antigravity), `.github/skills/markdown-review-round/scripts/review_round_mcp.py` exposes 5 stdio JSON-RPC tools over the same workspace guards (`list_open_threads`, `get_file_diff`, `apply_suggestions`, `reply_thread`, `rotate_round`):
+
+```json
+{
+  "mcpServers": {
+    "markdown-review-round": {
+      "command": "python",
+      "args": [".github/skills/markdown-review-round/scripts/review_round_mcp.py"]
+    }
+  }
+}
+```
 
 ---
 
@@ -62,7 +78,14 @@ python .github/skills/markdown-review-round/scripts/review_round_helper.py rotat
 In dry-run mode, `antes/` and `despues/` stay untouched and all edits go into `despues_2/`.
 
 ### 3. Apply Document Revisions
-Edit each target file inside `despues/` (or `despues_2/` in dry-run):
+Optionally apply unambiguous literal suggestions deterministically first (preview with `--dry-run`):
+
+```powershell
+python .github/skills/markdown-review-round/scripts/review_round_helper.py apply-suggestions --root . --target despues --dry-run
+python .github/skills/markdown-review-round/scripts/review_round_helper.py apply-suggestions --root . --target despues
+```
+
+Then edit any remaining threads inside `despues/` (or `despues_2/` in dry-run):
 - Prioritize **BLOQUEANTE (`blocker`)** and **SUGERENCIA (`suggestion`)** threads.
 - When `suggestion.proposedText` is provided and consistent with thread replies, apply that exact wording.
 - Skip or flag **DUDA (`question`)** threads that still require a human policy or business answer.
@@ -83,15 +106,17 @@ Prepare a JSON file (e.g., in system temp or scratch, not left inside `feedback/
 Then run:
 
 ```powershell
-python .github/skills/markdown-review-round/scripts/review_round_helper.py write-ai-feedback --root . --replies-json path/to/replies.json
+python .github/skills/markdown-review-round/scripts/review_round_helper.py write-ai-feedback --root . --replies-json path/to/replies.json --round 2
 ```
 
-This creates/updates `feedback/feedback_ai_assistant.json` with `"schemaVersion": "1.2"` and `"resolutions": {}`.
+This creates/updates `feedback/feedback_ai_assistant.json` with `"schemaVersion": "1.2"`, `"origin": "ai"`, optional `"round"`, and `"resolutions": {}`.
 
 ### 5. Verify
-1. If inside the `comparador.html` repository, run the automated test suite:
+1. If inside the `comparador.html` repository, run the build check and automated test suites:
    ```powershell
+   node scripts/build.mjs --check
    node --test tests/comparador.test.mjs
+   python tests/review_round_helper.test.py -v
    ```
 2. Report clearly to the user:
    - Which files and threads were updated (with file paths and line references).
