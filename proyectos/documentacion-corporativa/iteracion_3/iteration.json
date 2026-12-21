@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "2.0",
+  "id": "iteracion_3",
+  "number": 3,
+  "title": "Iteración 3 · Ajustes Comité",
+  "status": "in_review",
+  "description": "Incorpora ajustes tras el feedback de la iteración 2; pendiente de validación humana final.",
+  "createdAt": "2026-12-15T09:30:00.000Z",
+  "updatedAt": "2026-12-15T12:00:00.000Z",
+  "updatedBy": "Asistente IA"
+}

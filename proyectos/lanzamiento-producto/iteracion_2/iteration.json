@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "2.0",
+  "id": "iteracion_2",
+  "number": 2,
+  "title": "Iteración 2 · Revisión Comercial",
+  "status": "in_review",
+  "description": "Ajuste de tamaño del piloto y ampliación del plan de comunicación.",
+  "createdAt": "2026-12-16T09:00:00.000Z",
+  "updatedAt": "2026-12-18T11:30:00.000Z",
+  "updatedBy": "Ana Gómez"
+}

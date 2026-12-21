@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.2",
+  "exportedAt": "2026-12-15T12:00:00.000Z",
+  "reviewer": "Asistente IA",
+  "reportMeta": {
+    "title": "Respuestas de revisión IA — Iteración 3"
+  },
+  "summary": {
+    "totalFiles": 1,
+    "reviewedFiles": 0,
+    "totalComments": 1,
+    "byCategory": {
+      "suggestion": 0,
+      "question": 0,
+      "blocker": 0,
+      "approval": 0,
+      "reply": 1
+    }
+  },
+  "reviewedPaths": [],
+  "deletedIds": [],
+  "resolutions": {},
+  "comments": [
+    {
+      "id": "cmt_sample_ai_iter3_1",
+      "parentId": "cmt_sample_maria_2",
+      "file": "politica-vacaciones.md",
+      "scope": "block",
+      "side": "after",
+      "lineNumber": 16,
+      "blockIndex": 6,
+      "excerpt": "| Colectivo | Días base | Antelación mínima | Aprobador principal |",
+      "anchor": null,
+      "suggestion": null,
+      "category": "reply",
+      "author": "Asistente IA",
+      "text": "Actualizado en iteracion_3: revisa la nueva tabla de colectivos y marca el hilo como Resuelto cuando valides la versión final.",
+      "createdAt": "2026-12-15T12:00:00.000Z",
+      "updatedAt": "2026-12-15T12:00:00.000Z"
+    }
+  ]
+}

@@ -1,0 +1,326 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import { MarkdownVisualDiff } from '../core/markdownVisualDiff.js';
+import { isSameTarget, mapCommentsToBlocks, threadKeyForTarget } from '../utils/uiHelpers.js';
+import CommentThread, { BubbleButton } from './CommentThread.jsx';
+
+function collectSelectableTextNodes(rootEl, skipDel) {
+  const list = [];
+  function walk(node, insideDel, insideMark) {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      if (!insideDel && !insideMark && node.nodeValue) {
+        list.push(node);
+      }
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName;
+    const nextDel = insideDel || tag === 'DEL';
+    const nextMark = insideMark || (tag === 'MARK' && node.classList && node.classList.contains('comment-quote-mark'));
+    if (skipDel && nextDel) return;
+    for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
+      walk(ch, nextDel, nextMark);
+    }
+  }
+  walk(rootEl, false, false);
+  return list;
+}
+
+function VisualBlock({
+  file,
+  blk,
+  blkComments,
+  expanded,
+  openComposer,
+  relocMap,
+  commentActions,
+  onToggleThread,
+  onOpenComposer,
+  onExpandThread,
+  onImageClick
+}) {
+  const contentRef = useRef(null);
+  const statusTag = { equal: '', modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado' };
+
+  const blkTarget = {
+    scope: 'block',
+    side: blk.side,
+    lineNumber: blk.startLine,
+    blockIndex: blk.blockIndex,
+    excerpt: blk.excerpt
+  };
+  const threadKey = threadKeyForTarget(file.path, blkTarget);
+  const isComp = isSameTarget(openComposer, blkTarget);
+
+  useEffect(() => {
+    const contentEl = contentRef.current;
+    if (!contentEl) return;
+    // Reset HTML cleanly before injecting quote marks
+    contentEl.innerHTML = blk.html;
+
+    const quoted = (blkComments || []).filter((c) => c.anchor && c.anchor.quote && c.anchor.quote.exact);
+    if (quoted.length === 0) return;
+
+    const skipDel = blk.status !== 'deleted';
+    quoted.forEach((c) => {
+      const q = c.anchor.quote;
+      const exact = String(q.exact || '').trim();
+      if (exact.length < 2) return;
+
+      const nodes = collectSelectableTextNodes(contentEl, skipDel);
+      if (nodes.length === 0) return;
+
+      let full = '';
+      const spans = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const txt = nodes[i].nodeValue;
+        spans.push({ node: nodes[i], start: full.length, end: full.length + txt.length });
+        full += txt;
+      }
+
+      const fullLow = full.toLowerCase();
+      const exactLow = exact.toLowerCase();
+      const prefLow = String(q.prefix || '').toLowerCase();
+      const sufLow = String(q.suffix || '').toLowerCase();
+      let bestIdx = -1;
+      let bestScore = -1;
+      let pos = fullLow.indexOf(exactLow);
+      while (pos !== -1) {
+        let sc = full.slice(pos, pos + exact.length) === exact ? 1 : 0.5;
+        if (prefLow && fullLow.slice(Math.max(0, pos - prefLow.length - 8), pos).indexOf(prefLow) !== -1) sc += 2;
+        if (sufLow && fullLow.slice(pos + exact.length, pos + exact.length + sufLow.length + 8).indexOf(sufLow) !== -1) sc += 2;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestIdx = pos;
+        }
+        pos = fullLow.indexOf(exactLow, pos + 1);
+      }
+      if (bestIdx === -1) return;
+
+      const mStart = bestIdx;
+      const mEnd = bestIdx + exact.length;
+      const isRes = commentActions.isCommentResolved(c.id);
+      const segments = [];
+      for (let s = 0; s < spans.length; s++) {
+        const sp = spans[s];
+        if (sp.end <= mStart || sp.start >= mEnd) continue;
+        segments.push({
+          node: sp.node,
+          localStart: Math.max(0, mStart - sp.start),
+          localEnd: Math.min(sp.node.nodeValue.length, mEnd - sp.start)
+        });
+      }
+
+      for (let k = segments.length - 1; k >= 0; k--) {
+        const seg = segments[k];
+        const raw = seg.node.nodeValue;
+        const before = raw.slice(0, seg.localStart);
+        const mid = raw.slice(seg.localStart, seg.localEnd);
+        const after = raw.slice(seg.localEnd);
+        if (!mid) continue;
+        const frag = document.createDocumentFragment();
+        if (before) frag.appendChild(document.createTextNode(before));
+        const mk = document.createElement('mark');
+        mk.className = `comment-quote-mark${isRes ? ' is-resolved' : ''}`;
+        mk.setAttribute('data-comment-id', c.id);
+        mk.title = `${c.author || 'Revisor'}: ${c.text || ''}`;
+        mk.textContent = mid;
+        mk.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          onExpandThread(threadKey);
+        });
+        frag.appendChild(mk);
+        if (after) frag.appendChild(document.createTextNode(after));
+        if (seg.node.parentNode) {
+          seg.node.parentNode.replaceChild(frag, seg.node);
+        }
+      }
+    });
+  }, [blk.html, blk.status, blkComments, threadKey, commentActions.isCommentResolved, onExpandThread]);
+
+  const cls = `md-block-wrap${blk.status !== 'equal' ? ` blk-${blk.status} change-anchor` : ''}`;
+
+  return (
+    <div
+      className={cls}
+      data-thread-key={threadKey}
+      data-line-ref={`${blk.side === 'before' ? 'b:' : 'a:'}${blk.startLine}`}
+      data-line-range={`${blk.startLine}:${blk.endLine}`}
+    >
+      <div className="md-block-toolbar">
+        <span className="blk-tag">
+          {statusTag[blk.status] ? `${statusTag[blk.status]} · L${blk.startLine}` : `L${blk.startLine}`}
+        </span>
+        <div className="blk-actions-right">
+          {blkComments.length > 0 && (
+            <BubbleButton
+              comments={blkComments}
+              isCommentResolved={commentActions.isCommentResolved}
+              isOpen={expanded}
+              onClick={() => onToggleThread(threadKey)}
+            />
+          )}
+          <button
+            type="button"
+            className="blk-comment-btn"
+            onClick={() => onOpenComposer(blkTarget)}
+          >
+            💬 Comentar bloque
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={contentRef}
+        className="md-block-content"
+        data-block-index={String(blk.blockIndex)}
+        data-block-side={blk.side}
+        data-block-status={blk.status}
+        data-line-range={`${blk.startLine}:${blk.endLine}`}
+        onClick={(e) => {
+          const img = e.target && e.target.closest ? e.target.closest('img.md-inline-img') : null;
+          if (!img) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onImageClick({
+            src: img.src,
+            alt: img.alt || '',
+            caption: img.getAttribute('data-img-path') || img.alt || 'Vista previa de imagen'
+          });
+        }}
+      />
+
+      {((blkComments.length > 0 && expanded) || isComp) && (
+        <CommentThread
+          file={file}
+          comments={blkComments}
+          composerTarget={isComp ? openComposer : null}
+          threadKey={threadKey}
+          replyTarget={blkTarget}
+          relocMap={relocMap}
+          commentActions={commentActions}
+          onHide={() => onToggleThread(threadKey)}
+          onOpenComposer={onOpenComposer}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function VisualMarkdownView({
+  file,
+  beforeAssets,
+  afterAssets,
+  sharedAssets,
+  beforeLabel,
+  afterLabel,
+  baselineOnly,
+  fullContext,
+  fileComments,
+  relocMap,
+  expandedHunks,
+  expandedThreads,
+  openComposer,
+  commentActions,
+  onExpandHunk,
+  onToggleThread,
+  onExpandThread,
+  onOpenComposer,
+  onImageClick
+}) {
+  const blocks = useMemo(
+    () => MarkdownVisualDiff.diffMarkdownBlocks(file.oldText, file.newText, {
+      docPath: file.path,
+      beforeAssets,
+      afterAssets,
+      sharedAssets,
+      beforeLabel,
+      afterLabel,
+      baselineOnly
+    }),
+    [file.path, file.oldText, file.newText, beforeAssets, afterAssets, sharedAssets, beforeLabel, afterLabel, baselineOnly]
+  );
+
+  const commentsByBlock = useMemo(
+    () => mapCommentsToBlocks(blocks, fileComments),
+    [blocks, fileComments]
+  );
+
+  if (blocks.length === 0) {
+    return (
+      <div className="md-visual-container md-rendered">
+        <div className="empty-state">Documento vacío.</div>
+      </div>
+    );
+  }
+
+  const items = fullContext || baselineOnly
+    ? blocks.map((b) => ({ type: 'block', block: b }))
+    : MarkdownVisualDiff.buildVisualHunks(blocks, 1);
+
+  return (
+    <div className="md-visual-container md-rendered">
+      {items.map((it) => {
+        if (it.type === 'block') {
+          const blk = it.block;
+          const tKey = threadKeyForTarget(file.path, { scope: 'block', blockIndex: blk.blockIndex });
+          return (
+            <VisualBlock
+              key={blk.blockIndex}
+              file={file}
+              blk={blk}
+              blkComments={commentsByBlock[blk.blockIndex] || []}
+              expanded={expandedThreads.has(tKey)}
+              openComposer={openComposer}
+              relocMap={relocMap}
+              commentActions={commentActions}
+              onToggleThread={onToggleThread}
+              onOpenComposer={onOpenComposer}
+              onExpandThread={onExpandThread}
+              onImageClick={onImageClick}
+            />
+          );
+        }
+
+        const hunkKey = `${file.path}:${it.id}`;
+        if (expandedHunks.has(hunkKey)) {
+          return it.blocks.map((blk) => {
+            const tKey = threadKeyForTarget(file.path, { scope: 'block', blockIndex: blk.blockIndex });
+            return (
+              <VisualBlock
+                key={blk.blockIndex}
+                file={file}
+                blk={blk}
+                blkComments={commentsByBlock[blk.blockIndex] || []}
+                expanded={expandedThreads.has(tKey)}
+                openComposer={openComposer}
+                relocMap={relocMap}
+                commentActions={commentActions}
+                onToggleThread={onToggleThread}
+                onOpenComposer={onOpenComposer}
+                onExpandThread={onExpandThread}
+                onImageClick={onImageClick}
+              />
+            );
+          });
+        }
+
+        const hiddenCount = it.blocks.reduce(
+          (acc, b) => acc + (commentsByBlock[b.blockIndex] ? commentsByBlock[b.blockIndex].length : 0),
+          0
+        );
+        return (
+          <div key={it.id} className="visual-hunk-sep">
+            <button
+              type="button"
+              className="hunk-expand-btn"
+              onClick={() => onExpandHunk(hunkKey)}
+            >
+              ↕ Mostrar {it.count} bloques sin cambios{hiddenCount > 0 ? ` (💬 ${hiddenCount})` : ''}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

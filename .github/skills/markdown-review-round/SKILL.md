@@ -1,99 +1,68 @@
 ---
 name: markdown-review-round
-description: Execute a formal multi-user Markdown review round using the workspace's antes/, despues/, and feedback/*.json files: collect open comments and suggested changes, rotate versions in place (despues/ -> antes/) or dry-run to despues_2/, apply agreed edits without fabricating answers to open questions, and emit feedback/feedback_ai_assistant.json with threaded replies leaving resolutions open for human sign-off.
+description: Execute an iteration-based multi-user Markdown review workflow using project folders (iteracion_1/, iteracion_2/, ..., iteration.json, feedback/*.json): inspect iteration status, export open feedback threads, create the next iteration with new-iteration, apply agreed edits without fabricating answers to open questions, and emit iteracion_N/feedback/feedback_ai_assistant.json leaving resolutions open for human sign-off.
 ---
 
-# Markdown Formal Review Round Workflow
+# Markdown Iteration Review Workflow (v2.0)
 
-Use this skill when acting as the AI editor in a formal document review round driven by `comparador.html` and `feedback/*.json`.
+Use this skill when acting as the AI editor for a project managed with `comparador.html` v2.0 (`proyectos/<proyecto>/iteracion_1/`, `iteracion_2/`, ...).
 
-> **Note:** This `.github/` folder is for repository operators and AI assistants only. Business reviewers work strictly with `comparador.html`, `antes/`, `despues/`, and `feedback/*.json` (and `FolderLoader` automatically ignores `.github/`).
+> **Note:** `.github/` is for repository operators and AI assistants only. Business reviewers work strictly with `comparador.html` and the `proyectos/` folders (`ProjectLoader` ignores `.github/`, `src/`, `dist/`, `node_modules/`, `tests/`, and `scripts/`).
 
 ## Core Principles
 
-1. **`comparador.html` is read-only on documents.** Only the AI assistant or coordinator edits Markdown files in `despues/` (or `despues_2/`).
-2. **Respect human sign-off (`resolutions`).** Write threaded replies (`parentId`) in `feedback/feedback_ai_assistant.json` explaining each change, and leave `resolutions` empty (`{}`) so human reviewers verify the new diff in the next round and click **✓ Resolver**.
-3. **Never hallucinate answers to open questions.** For comments categorized as `question` (`DUDA`) that lack a human answer in the thread, do not invent policy/business rules — document the open question in your summary for human decision.
-4. **Preserve clean diffs.** Do not reformat untouched sections, headings, or Markdown tables outside the scope of open feedback.
+1. **`comparador.html` is read-only on documents.** Only the AI assistant or coordinator edits Markdown files inside the new iteration folder.
+2. **Never overwrite historical iterations.** Always create `iteracion_{N+1}/` via `new-iteration` instead of mutating closed/reviewed iterations.
+3. **Respect human sign-off (`resolutions`).** Write threaded replies (`parentId`) in `<nueva_iteracion>/feedback/feedback_ai_assistant.json` explaining each change and keep `resolutions: {}`.
+4. **Never hallucinate answers to open questions.** For `question` (`DUDA`) threads lacking human answers, flag them in your summary for human decision.
+5. **Preserve clean diffs.** Keep untouched sections, headings, and tables unchanged so `comparador.html` highlights only meaningful edits.
 
 ---
 
 ## Helper Script
 
-Use `.github/skills/markdown-review-round/scripts/review_round_helper.py` (Python 3 standard library only, no third-party dependencies):
+Use `.github/skills/markdown-review-round/scripts/review_round_helper.py` (Python 3 standard library only):
 
-- `export`: merges all `feedback/*.json` files (applying `deletedIds` tombstones and timestamp-merged `resolutions`) and outputs open threads grouped by file and severity (`md` or `json`).
-- `rotate`: rotates `despues/` → `antes/` in place by default (optionally archiving `antes/` first), or copies `despues/` → `despues_2/` when `--dry-run` is passed.
-- `write-ai-feedback`: writes `feedback/feedback_ai_assistant.json` (`schemaVersion: "1.2"`) linking replies by `parentId` to parent metadata while keeping `resolutions: {}`.
+- `list-iterations`: lists all iterations with status, doc count, and open/total threads.
+- `export`: exports open threads from `--iteration` (default: latest) and optionally `--include-base-open` for carried-over threads from the previous iteration.
+- `new-iteration`: creates `iteracion_{N+1}/` copying documents (excluding `feedback/` and `iteration.json`) from `--from` (default: latest), creates `iteration.json`, and optionally updates `--prev-status`.
+- `set-status`: updates `status` (`draft | in_review | changes_requested | approved | archived`), `title`, and `description` in `iteration.json`.
+- `write-ai-feedback`: creates/updates `iteracion_N/feedback/feedback_ai_assistant.json` (`schemaVersion: "1.2"`, `resolutions: {}`), resolving `parentId` against both the target iteration and the previous iteration.
 
 ---
 
-## Step-by-Step Round Execution
+## Step-by-Step Workflow
 
-### 1. Collect Open Feedback
-If the user did not paste a `🤖 Exportar para IA` pack directly, run:
-
+### 1. Inspect Project Iterations
 ```powershell
-python .github/skills/markdown-review-round/scripts/review_round_helper.py export --root . --format md
+python .github/skills/markdown-review-round/scripts/review_round_helper.py list-iterations --project proyectos/documentacion-corporativa
 ```
 
-(Or `--format json` for structured parsing.)
-
-Review every open thread (`blocker`, `question`, `suggestion`), including:
-- `suggestion.originalText` → `suggestion.proposedText` when a reviewer used **✏️ Proponer cambio**
-- `anchor.quote` / `anchor.exactText` / `anchor.sectionHeading`
-- All chronological replies in the thread (a later human reply may refine or override the original note).
-
-### 2. Rotate Version Folders
-**Default (in-place round rotation):**
-
+### 2. Export Open Feedback
 ```powershell
-python .github/skills/markdown-review-round/scripts/review_round_helper.py rotate --root . --archive historial
+python .github/skills/markdown-review-round/scripts/review_round_helper.py export --project proyectos/documentacion-corporativa --include-base-open --format md
 ```
 
-This archives the previous `antes/` under `historial/ronda_YYYYMMDD_HHMMSS/` (omit `--archive` if Git tracks history instead) and copies the current `despues/` into `antes/`, leaving `despues/` ready for your new revision edits.
-
-**Optional Dry-Run mode (non-destructive preview in `despues_2/`):**
-
+### 3. Create the Next Iteration
 ```powershell
-python .github/skills/markdown-review-round/scripts/review_round_helper.py rotate --root . --dry-run
+python .github/skills/markdown-review-round/scripts/review_round_helper.py new-iteration --project proyectos/documentacion-corporativa --status in_review --prev-status changes_requested --title "Iteración 4 · Ajustes finales" --by "Asistente IA"
 ```
 
-In dry-run mode, `antes/` and `despues/` stay untouched and all edits go into `despues_2/`.
-
-### 3. Apply Document Revisions
-Edit each target file inside `despues/` (or `despues_2/` in dry-run):
+### 4. Apply Document Revisions
+Edit only the Markdown files inside the newly created `iteracion_{N+1}/`:
 - Prioritize **BLOQUEANTE (`blocker`)** and **SUGERENCIA (`suggestion`)** threads.
-- When `suggestion.proposedText` is provided and consistent with thread replies, apply that exact wording.
-- Skip or flag **DUDA (`question`)** threads that still require a human policy or business answer.
-- Preserve existing line-ending style and surrounding Markdown structure so `comparador.html` produces crisp diffs and `CommentRelocator` anchors accurately onto the new text.
+- Apply `suggestion.proposedText` verbatim when consistent with thread replies.
+- Skip/flag **DUDA (`question`)** threads awaiting human input.
 
-### 4. Write AI Replies (`feedback/feedback_ai_assistant.json`)
-Prepare a JSON file (e.g., in system temp or scratch, not left inside `feedback/`) mapping addressed `commentId`s to clear replies explaining what changed (or what decision is pending for a `question`):
-
-```json
-[
-  {
-    "parentId": "cmt_sample_maria_2",
-    "text": "Aplicado en la nueva versión: añadida la fila de Soporte Técnico con 23 días base. Por favor revisa y marca como Resuelto si es correcto."
-  }
-]
-```
-
-Then run:
-
+### 5. Write AI Replies
+Create a temporary JSON file with `[{ "parentId": "...", "text": "..." }]` (outside `feedback/`) and run:
 ```powershell
-python .github/skills/markdown-review-round/scripts/review_round_helper.py write-ai-feedback --root . --replies-json path/to/replies.json
+python .github/skills/markdown-review-round/scripts/review_round_helper.py write-ai-feedback --project proyectos/documentacion-corporativa --iteration iteracion_4 --replies-json path/to/replies.json
 ```
 
-This creates/updates `feedback/feedback_ai_assistant.json` with `"schemaVersion": "1.2"` and `"resolutions": {}`.
-
-### 5. Verify
-1. If inside the `comparador.html` repository, run the automated test suite:
-   ```powershell
-   node --test tests/comparador.test.mjs
-   ```
-2. Report clearly to the user:
-   - Which files and threads were updated (with file paths and line references).
-   - Which `question` threads remain open for human input.
-   - How to inspect the new round in `comparador.html` (direct folder open in default mode, or *Opciones avanzadas* with `ANTES = despues/`, `DESPUÉS = despues_2/`, `FEEDBACK = feedback/` in dry-run mode).
+### 6. Verify
+Run the automated test suite if inside the repository:
+```powershell
+npm test
+```
+Then summarize the new iteration, applied changes, pending `question` threads, and how to inspect the diff in `comparador.html`.

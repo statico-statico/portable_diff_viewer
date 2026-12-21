@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.2",
+  "exportedAt": "2026-12-18T11:30:00.000Z",
+  "reviewer": "Ana Gómez",
+  "reportMeta": {
+    "title": "Lanzamiento Producto Q1 — Iteración 2"
+  },
+  "summary": {
+    "totalFiles": 1,
+    "reviewedFiles": 1,
+    "totalComments": 2,
+    "byCategory": {
+      "suggestion": 1,
+      "question": 1,
+      "blocker": 0,
+      "approval": 0
+    }
+  },
+  "reviewedPaths": [
+    "plan-lanzamiento.md"
+  ],
+  "deletedIds": [],
+  "resolutions": {},
+  "comments": [
+    {
+      "id": "cmt_prod_ana_1",
+      "parentId": null,
+      "file": "plan-lanzamiento.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 8,
+      "blockIndex": null,
+      "excerpt": "- **Semana 2:** Piloto controlado con 50 clientes prioritarios.",
+      "anchor": {
+        "lineNumber": 8,
+        "side": "after",
+        "exactText": "- **Semana 2:** Piloto controlado con 50 clientes prioritarios.",
+        "contextBefore": "- **Semana 1:** Cierre de pruebas internas y validación de seguridad.",
+        "contextAfter": "- **Semana 3:** Ajuste de incidencias detectadas en piloto.",
+        "sectionHeading": "## 2. Hitos principales"
+      },
+      "category": "question",
+      "author": "Ana Gómez",
+      "text": "¿Confirmamos con Soporte que pueden cubrir 50 clientes simultáneos durante la semana 2?",
+      "createdAt": "2026-12-18T11:20:00.000Z",
+      "updatedAt": "2026-12-18T11:20:00.000Z"
+    },
+    {
+      "id": "cmt_prod_ana_2",
+      "parentId": null,
+      "file": "plan-lanzamiento.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 13,
+      "blockIndex": null,
+      "excerpt": "Se enviará un correo informativo con 10 días de antelación y una guía rápida en PDF.",
+      "anchor": {
+        "lineNumber": 13,
+        "side": "after",
+        "exactText": "Se enviará un correo informativo con 10 días de antelación y una guía rápida en PDF.",
+        "contextBefore": "## 3. Comunicación",
+        "contextAfter": "",
+        "sectionHeading": "## 3. Comunicación"
+      },
+      "suggestion": {
+        "originalText": "10 días de antelación y una guía rápida en PDF.",
+        "proposedText": "10 días hábiles de antelación y una guía interactiva."
+      },
+      "category": "suggestion",
+      "author": "Ana Gómez",
+      "text": "Mejor enlazar una guía interactiva actualizada que un PDF estático.",
+      "createdAt": "2026-12-18T11:28:00.000Z",
+      "updatedAt": "2026-12-18T11:28:00.000Z"
+    }
+  ]
+}

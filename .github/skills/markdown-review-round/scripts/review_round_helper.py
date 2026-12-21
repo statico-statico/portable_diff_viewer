@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Helper CLI for formal Markdown review rounds with comparador.html.
+"""Helper CLI for iteration-based Markdown review rounds with comparador.html v2.0.
 
 Standard library only (Python 3.9+).
-Subcommands:
-  export             Merge feedback/*.json and emit open threads for AI revision.
-  rotate             Rotate despues/ -> antes/ in place (or --dry-run to despues_2/).
-  write-ai-feedback  Write feedback/feedback_ai_assistant.json (schema 1.2) replies.
+Subcommands (operating on a project folder containing iteracion_1/, iteracion_2/, ...):
+  list-iterations    List all iterations in natural numeric order with status and counts.
+  export             Export open feedback threads from an iteration (optionally + previous open threads).
+  new-iteration      Create iteracion_{N+1}/ copying docs from --from (default: latest) and writing iteration.json.
+  set-status         Update status/title/description in iteracion_N/iteration.json.
+  write-ai-feedback  Write iteracion_N/feedback/feedback_ai_assistant.json (schema 1.2, resolutions={}).
 """
 
 from __future__ import annotations
@@ -14,9 +16,11 @@ import argparse
 import datetime as _dt
 import json
 import os
+import re
 import shutil
 import stat
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +38,18 @@ SEVERITY_TAG = {
     "approval": "APROBADO",
 }
 
+ITERATION_STATUSES = ("draft", "in_review", "changes_requested", "approved", "archived")
+ITERATION_STATUS_LABELS = {
+    "draft": "Borrador",
+    "in_review": "En revisión",
+    "changes_requested": "Cambios solicitados",
+    "approved": "Aprobada",
+    "archived": "Archivada",
+}
+
+ITER_RE = re.compile(r"^(?:iteracion|iteration|iter|ronda|round|v)[_\-\s]?(\d+)(?:[_\-\s]+(.+))?$", re.IGNORECASE)
+FEEDBACK_ALIASES = {"feedback", "comentarios", "comments", "reviews"}
+
 
 def _configure_stdio() -> None:
     for stream in (sys.stdout, sys.stderr):
@@ -48,8 +64,12 @@ def _utc_iso_now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+def _strip_accents_lower(s: str) -> str:
+    nfd = unicodedata.normalize("NFD", str(s or ""))
+    return "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn").lower().strip()
+
+
 def _is_symlink_or_junction(path: Path) -> bool:
-    """Return True if path is a symlink, Windows junction, or reparse point."""
     if os.path.islink(path):
         return True
     isjunction = getattr(os.path, "isjunction", None)
@@ -67,7 +87,6 @@ def _is_symlink_or_junction(path: Path) -> bool:
 
 
 def _assert_no_symlinks_in_tree(root_dir: Path) -> None:
-    """Fail closed if root_dir or any descendant is a symlink or junction."""
     if _is_symlink_or_junction(root_dir):
         raise ValueError(f"Se rechazó el enlace simbólico o junction: '{root_dir}'.")
     for cur_root, dirs, files in os.walk(root_dir, followlinks=False):
@@ -90,15 +109,101 @@ def _is_within_dir(base_dir: Path, candidate: Path) -> bool:
         return False
 
 
-def _load_merged_feedback(feedback_dir: Path) -> dict[str, Any]:
-    """Load and merge all feedback/*.json using comparator.html rules."""
+def _parse_iteration_name(name: str) -> int | None:
+    m = ITER_RE.match(_strip_accents_lower(name))
+    return int(m.group(1)) if m else None
+
+
+def _discover_iterations(project_dir: Path) -> list[dict[str, Any]]:
+    if not project_dir.is_dir() or _is_symlink_or_junction(project_dir):
+        return []
+    found: list[dict[str, Any]] = []
+    for entry in project_dir.iterdir():
+        if not entry.is_dir() or _is_symlink_or_junction(entry):
+            continue
+        num = _parse_iteration_name(entry.name)
+        if num is None:
+            continue
+        meta = _read_iteration_meta(entry, num)
+        found.append({"id": entry.name, "number": meta["number"], "path": entry, "meta": meta})
+    found.sort(key=lambda it: (it["number"], it["id"].lower()))
+    return found
+
+
+def _read_iteration_meta(iter_dir: Path, fallback_num: int) -> dict[str, Any]:
+    meta_path = iter_dir / "iteration.json"
+    obj: dict[str, Any] = {}
+    if meta_path.is_file() and not _is_symlink_or_junction(meta_path):
+        try:
+            loaded = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+            if isinstance(loaded, dict):
+                obj = loaded
+        except Exception:
+            obj = {}
+    num = obj.get("number")
+    final_num = int(num) if isinstance(num, int) and num > 0 else fallback_num
+    status = str(obj.get("status") or "in_review")
+    if status not in ITERATION_STATUSES:
+        status = "in_review"
+    title = str(obj.get("title") or "").strip() or f"Iteración {final_num}"
+    return {
+        "schemaVersion": "2.0",
+        "id": str(obj.get("id") or iter_dir.name),
+        "number": final_num,
+        "title": title,
+        "status": status,
+        "description": str(obj.get("description") or ""),
+        "createdAt": str(obj.get("createdAt") or ""),
+        "updatedAt": str(obj.get("updatedAt") or ""),
+        "updatedBy": str(obj.get("updatedBy") or ""),
+    }
+
+
+def _write_iteration_meta(iter_dir: Path, meta: dict[str, Any]) -> Path:
+    out_file = iter_dir / "iteration.json"
+    if _is_symlink_or_junction(out_file) or not _is_within_dir(iter_dir, out_file):
+        raise ValueError(f"Ruta no permitida para iteration.json: '{out_file}'.")
+    out_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return out_file
+
+
+def _find_feedback_dir(iter_dir: Path) -> Path | None:
+    if not iter_dir.is_dir() or _is_symlink_or_junction(iter_dir):
+        return None
+    for entry in iter_dir.iterdir():
+        if entry.is_dir() and not _is_symlink_or_junction(entry):
+            if _strip_accents_lower(entry.name) in FEEDBACK_ALIASES:
+                return entry
+    return None
+
+
+def _count_docs(iter_dir: Path) -> int:
+    count = 0
+    for cur_root, dirs, files in os.walk(iter_dir, followlinks=False):
+        cur_path = Path(cur_root)
+        dirs[:] = [
+            d for d in sorted(dirs)
+            if not _is_symlink_or_junction(cur_path / d)
+            and not (cur_path == iter_dir and _strip_accents_lower(d) in FEEDBACK_ALIASES)
+            and d.lower() not in {".git", ".github", "__pycache__"}
+        ]
+        for fname in files:
+            if cur_path == iter_dir and fname.lower() == "iteration.json":
+                continue
+            fp = cur_path / fname
+            if not _is_symlink_or_junction(fp):
+                count += 1
+    return count
+
+
+def _load_merged_feedback(feedback_dir: Path | None) -> dict[str, Any]:
     comments_by_id: dict[str, dict[str, Any]] = {}
     resolutions: dict[str, dict[str, Any]] = {}
     deleted_ids: set[str] = set()
     reviewed_paths: set[str] = set()
     source_files: list[str] = []
 
-    if feedback_dir.is_dir() and not _is_symlink_or_junction(feedback_dir):
+    if feedback_dir and feedback_dir.is_dir() and not _is_symlink_or_junction(feedback_dir):
         json_paths: list[Path] = []
         for cur_root, dirs, files in os.walk(feedback_dir, followlinks=False):
             cur_path = Path(cur_root)
@@ -177,7 +282,6 @@ def _load_merged_feedback(feedback_dir: Path) -> dict[str, Any]:
                 if existing is None or norm["updatedAt"] > existing["updatedAt"]:
                     comments_by_id[cid] = norm
 
-    # Purge deletedIds tombstones
     for did in deleted_ids:
         comments_by_id.pop(did, None)
 
@@ -190,9 +294,91 @@ def _load_merged_feedback(feedback_dir: Path) -> dict[str, Any]:
     }
 
 
+def _merge_open_from_base(target_merged: dict[str, Any], base_merged: dict[str, Any], base_id: str) -> None:
+    t_comments = target_merged["commentsById"]
+    t_deleted = set(target_merged["deletedIds"])
+    b_comments = base_merged["commentsById"]
+    b_res = base_merged["resolutions"]
+
+    open_root_ids = {
+        cid for cid, cm in b_comments.items()
+        if not cm.get("parentId") and b_res.get(cid, {}).get("status") != "resolved"
+    }
+    for cid, cm in b_comments.items():
+        if cid in t_deleted or cid in t_comments:
+            continue
+        is_open_root = cid in open_root_ids
+        is_reply_of_open = cm.get("parentId") in open_root_ids
+        if is_open_root or is_reply_of_open:
+            clone = dict(cm)
+            clone["inheritedFrom"] = base_id
+            t_comments[cid] = clone
+
+
+def _resolve_iteration(iterations: list[dict[str, Any]], iter_arg: str | None) -> dict[str, Any]:
+    if not iterations:
+        raise ValueError("No se encontraron carpetas de iteración (ej. iteracion_1/) en el proyecto.")
+    if not iter_arg:
+        return iterations[-1]
+    for it in iterations:
+        if it["id"] == iter_arg:
+            return it
+    raise ValueError(f"No existe la iteración '{iter_arg}'. Disponibles: {', '.join(i['id'] for i in iterations)}")
+
+
+def _copy_regular_file_no_follow(src_file: Path, dst_file: Path) -> None:
+    if _is_symlink_or_junction(src_file):
+        raise ValueError(f"Se rechazó el archivo enlazado: '{src_file}'.")
+    st = os.lstat(src_file)
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Se rechazó una entrada que no es archivo regular: '{src_file}'.")
+
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | o_nofollow
+    fd = os.open(src_file, flags)
+    try:
+        rf = os.fdopen(fd, "rb")
+    except Exception:
+        os.close(fd)
+        raise
+    with rf, open(dst_file, "wb") as wf:
+        shutil.copyfileobj(rf, wf)
+    shutil.copystat(src_file, dst_file, follow_symlinks=False)
+
+
+def _copy_iteration_docs(src: Path, dst: Path) -> int:
+    _assert_no_symlinks_in_tree(src)
+    if _is_symlink_or_junction(dst):
+        raise ValueError(f"Se rechazó el destino enlazado: '{dst}'.")
+    dst.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for cur_root, dirs, files in os.walk(src, followlinks=False):
+        cur_path = Path(cur_root)
+        dirs[:] = [
+            d for d in sorted(dirs)
+            if not _is_symlink_or_junction(cur_path / d)
+            and not (cur_path == src and _strip_accents_lower(d) in FEEDBACK_ALIASES)
+            and d.lower() not in {".git", ".github", "__pycache__"}
+        ]
+        rel = cur_path.relative_to(src)
+        target_dir = dst / rel
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for d in dirs:
+            (target_dir / d).mkdir(parents=True, exist_ok=True)
+        for f in sorted(files):
+            if cur_path == src and f.lower() == "iteration.json":
+                continue
+            sf = cur_path / f
+            df = target_dir / f
+            _copy_regular_file_no_follow(sf, df)
+            copied += 1
+    return copied
+
+
 def _build_export_payload(
     merged: dict[str, Any],
     *,
+    iteration_id: str,
     only_open: bool,
     include_approvals: bool,
 ) -> dict[str, Any]:
@@ -224,48 +410,44 @@ def _build_export_payload(
 
     structured_files = []
     for fp in sorted(by_file.keys()):
-        items = sorted(
-            by_file[fp],
-            key=lambda c: (SEVERITY_RANK.get(c["category"], 9), c["lineNumber"] or 0),
-        )
+        items = sorted(by_file[fp], key=lambda c: (SEVERITY_RANK.get(c["category"], 9), c["lineNumber"] or 0))
         threads = []
         for c in items:
             anch = c.get("anchor") or {}
             quote = anch.get("quote") if isinstance(anch.get("quote"), dict) else None
-            sug = c.get("suggestion")
-            threads.append(
-                {
-                    "commentId": c["id"],
-                    "category": c["category"],
-                    "severity": SEVERITY_TAG.get(c["category"], c["category"].upper()),
-                    "resolved": resolutions.get(c["id"], {}).get("status") == "resolved",
-                    "author": c["author"],
-                    "scope": c["scope"],
-                    "side": c["side"],
-                    "lineNumber": c["lineNumber"],
-                    "sectionHeading": anch.get("sectionHeading") or "",
-                    "exactText": anch.get("exactText") or c.get("excerpt") or "",
-                    "quote": quote,
-                    "contextBefore": anch.get("contextBefore") or "",
-                    "contextAfter": anch.get("contextAfter") or "",
-                    "text": c["text"],
-                    "suggestion": sug,
-                    "replies": [
-                        {
-                            "id": rp["id"],
-                            "author": rp["author"],
-                            "text": rp["text"],
-                            "createdAt": rp["createdAt"],
-                        }
-                        for rp in replies_by_parent.get(c["id"], [])
-                    ],
-                }
-            )
+            threads.append({
+                "commentId": c["id"],
+                "category": c["category"],
+                "severity": SEVERITY_TAG.get(c["category"], c["category"].upper()),
+                "resolved": resolutions.get(c["id"], {}).get("status") == "resolved",
+                "inheritedFrom": c.get("inheritedFrom"),
+                "author": c["author"],
+                "scope": c["scope"],
+                "side": c["side"],
+                "lineNumber": c["lineNumber"],
+                "sectionHeading": anch.get("sectionHeading") or "",
+                "exactText": anch.get("exactText") or c.get("excerpt") or "",
+                "quote": quote,
+                "contextBefore": anch.get("contextBefore") or "",
+                "contextAfter": anch.get("contextAfter") or "",
+                "text": c["text"],
+                "suggestion": c.get("suggestion"),
+                "replies": [
+                    {
+                        "id": rp["id"],
+                        "author": rp["author"],
+                        "text": rp["text"],
+                        "createdAt": rp["createdAt"],
+                    }
+                    for rp in replies_by_parent.get(c["id"], [])
+                ],
+            })
         structured_files.append({"file": fp, "threads": threads})
 
     return {
         "schemaVersion": "1.2",
         "generatedAt": _utc_iso_now(),
+        "iteration": iteration_id,
         "onlyOpen": only_open,
         "includeApprovals": include_approvals,
         "totalThreads": len(roots),
@@ -278,22 +460,21 @@ def _format_export_markdown(pack: dict[str, Any], include_protocol: bool) -> str
     lines = [
         "# Paquete de Revisión para Asistente IA",
         "",
+        f"**Iteración:** `{pack['iteration']}`",
         f"**Fecha:** {pack['generatedAt'][:10]}",
         f"**Hilos incluidos:** {pack['totalThreads']}" + (" (solo pendientes)" if pack["onlyOpen"] else " (todos)"),
         "",
     ]
     if include_protocol:
-        lines.extend(
-            [
-                "## Protocolo para el Asistente IA",
-                "",
-                "1. Aplica los cambios solicitados en hilos **BLOQUEANTE** y **SUGERENCIA** sobre `despues/` (o `despues_2/` en `--dry-run`).",
-                "2. Cuando exista **Cambio propuesto (`originalText` -> `proposedText`)**, prioriza esa redacción salvo indicación contraria en el hilo.",
-                "3. **No inventes respuestas** a los hilos **DUDA**: repórtalos para decisión humana.",
-                "4. Escribe `feedback/feedback_ai_assistant.json` (`schemaVersion: \"1.2\"`) con respuestas `parentId` sin marcar `resolutions` como `resolved`.",
-                "",
-            ]
-        )
+        lines.extend([
+            "## Protocolo para el Asistente IA",
+            "",
+            f"1. Crea una nueva iteración con `new-iteration` partiendo de `{pack['iteration']}` y aplica allí los cambios de hilos **BLOQUEANTE** y **SUGERENCIA**.",
+            "2. Cuando exista **Cambio propuesto (`originalText` -> `proposedText`)**, prioriza esa redacción salvo indicación contraria en el hilo.",
+            "3. **No inventes respuestas** a los hilos **DUDA**: repórtalos para decisión humana.",
+            "4. Escribe `<nueva_iteracion>/feedback/feedback_ai_assistant.json` (`schemaVersion: \"1.2\"`) con respuestas `parentId` sin marcar `resolutions` como `resolved`.",
+            "",
+        ])
 
     if not pack["files"]:
         lines.append("_No hay hilos pendientes que requieran acción._")
@@ -303,11 +484,12 @@ def _format_export_markdown(pack: dict[str, Any], include_protocol: bool) -> str
         lines.extend([f"## 📄 `{f_obj['file']}`", ""])
         for th in f_obj["threads"]:
             loc = (
-                f"Línea {th['lineNumber']}" + (" (antes)" if th["side"] == "before" else "")
+                f"Línea {th['lineNumber']}" + (" (base)" if th["side"] == "before" else "")
                 if th["lineNumber"]
                 else "Nivel archivo"
             )
-            lines.append(f"### [{th['severity']}] `{th['commentId']}` · {loc} · por **{th['author']}**")
+            origin = f" · heredado de `{th['inheritedFrom']}`" if th.get("inheritedFrom") else ""
+            lines.append(f"### [{th['severity']}] `{th['commentId']}` · {loc} · por **{th['author']}**{origin}")
             if th["sectionHeading"]:
                 lines.append(f"- **Sección:** `{th['sectionHeading']}`")
             q = th.get("quote")
@@ -330,23 +512,70 @@ def _format_export_markdown(pack: dict[str, Any], include_protocol: bool) -> str
     return "\n".join(lines)
 
 
+def cmd_list_iterations(args: argparse.Namespace) -> int:
+    project_dir = Path(args.project).resolve()
+    iterations = _discover_iterations(project_dir)
+    rows = []
+    for idx, it in enumerate(iterations):
+        fb_dir = _find_feedback_dir(it["path"])
+        merged = _load_merged_feedback(fb_dir)
+        roots = [c for c in merged["commentsById"].values() if not c.get("parentId")]
+        open_roots = [c for c in roots if merged["resolutions"].get(c["id"], {}).get("status") != "resolved"]
+        rows.append({
+            "id": it["id"],
+            "number": it["number"],
+            "title": it["meta"]["title"],
+            "status": it["meta"]["status"],
+            "statusLabel": ITERATION_STATUS_LABELS.get(it["meta"]["status"], it["meta"]["status"]),
+            "isLatest": idx == len(iterations) - 1,
+            "docsCount": _count_docs(it["path"]),
+            "feedbackFiles": len(merged["sourceFiles"]),
+            "openThreads": len(open_roots),
+            "totalThreads": len(roots),
+            "updatedAt": it["meta"]["updatedAt"],
+        })
+
+    if args.format == "json":
+        print(json.dumps({"project": project_dir.name, "iterations": rows}, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"# Iteraciones de `{project_dir.name}`\n")
+    if not rows:
+        print("_No se encontraron iteraciones._")
+        return 0
+    print("| Iteración | Título | Estado | Docs | Hilos abiertos / total | Última |")
+    print("| --- | --- | --- | --- | --- | --- |")
+    for r in rows:
+        star = "★" if r["isLatest"] else ""
+        print(f"| `{r['id']}` | {r['title']} | {r['statusLabel']} | {r['docsCount']} | {r['openThreads']} / {r['totalThreads']} | {star} |")
+    return 0
+
+
 def cmd_export(args: argparse.Namespace) -> int:
-    root = Path(args.root).resolve()
-    merged = _load_merged_feedback(root / "feedback")
+    project_dir = Path(args.project).resolve()
+    iterations = _discover_iterations(project_dir)
+    target = _resolve_iteration(iterations, args.iteration)
+    merged = _load_merged_feedback(_find_feedback_dir(target["path"]))
+
+    if args.include_base_open:
+        idx = next(i for i, x in enumerate(iterations) if x["id"] == target["id"])
+        if idx > 0:
+            prev = iterations[idx - 1]
+            prev_merged = _load_merged_feedback(_find_feedback_dir(prev["path"]))
+            _merge_open_from_base(merged, prev_merged, prev["id"])
+
     pack = _build_export_payload(
         merged,
+        iteration_id=target["id"],
         only_open=not args.include_resolved,
         include_approvals=args.include_approvals,
     )
-    if args.format == "json":
-        output = json.dumps(pack, ensure_ascii=False, indent=2)
-    else:
-        output = _format_export_markdown(pack, include_protocol=not args.no_protocol)
+    output = json.dumps(pack, ensure_ascii=False, indent=2) if args.format == "json" else _format_export_markdown(pack, include_protocol=not args.no_protocol)
 
     if args.out:
         out_path = Path(args.out)
         if not out_path.is_absolute():
-            out_path = root / out_path
+            out_path = project_dir / out_path
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(output + "\n", encoding="utf-8")
         print(f"Exportado ({pack['totalThreads']} hilos) en {out_path}")
@@ -355,109 +584,94 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
-def _copy_regular_file_no_follow(src_file: Path, dst_file: Path) -> None:
-    if _is_symlink_or_junction(src_file):
-        raise ValueError(f"Se rechazó el archivo enlazado: '{src_file}'.")
-    st = os.lstat(src_file)
-    if not stat.S_ISREG(st.st_mode):
-        raise ValueError(f"Se rechazó una entrada que no es archivo regular: '{src_file}'.")
+def cmd_new_iteration(args: argparse.Namespace) -> int:
+    project_dir = Path(args.project).resolve()
+    iterations = _discover_iterations(project_dir)
+    source = _resolve_iteration(iterations, args.from_iteration)
 
-    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | o_nofollow
-    fd = os.open(src_file, flags)
-    try:
-        rf = os.fdopen(fd, "rb")
-    except Exception:
-        os.close(fd)
-        raise
-    with rf, open(dst_file, "wb") as wf:
-        shutil.copyfileobj(rf, wf)
-    shutil.copystat(src_file, dst_file, follow_symlinks=False)
-
-
-def _copy_tree_clean(src: Path, dst: Path) -> int:
-    _assert_no_symlinks_in_tree(src)
-    if _is_symlink_or_junction(dst):
-        raise ValueError(f"Se rechazó el destino enlazado: '{dst}'.")
-    if dst.exists():
-        _assert_no_symlinks_in_tree(dst)
-        shutil.rmtree(dst)
-
-    dst.mkdir(parents=True, exist_ok=True)
-    copied = 0
-    for cur_root, dirs, files in os.walk(src, followlinks=False):
-        cur_path = Path(cur_root)
-        rel = cur_path.relative_to(src)
-        target_dir = dst / rel
-        target_dir.mkdir(parents=True, exist_ok=True)
-
-        for d in dirs:
-            dp = cur_path / d
-            if _is_symlink_or_junction(dp):
-                raise ValueError(f"Se rechazó la carpeta enlazada: '{dp}'.")
-            (target_dir / d).mkdir(parents=True, exist_ok=True)
-
-        for f in files:
-            sf = cur_path / f
-            df = target_dir / f
-            _copy_regular_file_no_follow(sf, df)
-            copied += 1
-
-    return copied
-
-
-def cmd_rotate(args: argparse.Namespace) -> int:
-    root = Path(args.root).resolve()
-    before_dir = root / "antes"
-    after_dir = root / "despues"
-    dry_dir = root / "despues_2"
-
-    if _is_symlink_or_junction(after_dir):
-        print(f"Error: '{after_dir}' es un enlace simbólico o junction y no se permite.", file=sys.stderr)
+    if args.status not in ITERATION_STATUSES:
+        print(f"Error: estado inválido '{args.status}'. Válidos: {', '.join(ITERATION_STATUSES)}", file=sys.stderr)
         return 1
 
-    if not after_dir.is_dir():
-        print(f"Error: no existe la carpeta '{after_dir}'.", file=sys.stderr)
+    next_num = max(it["number"] for it in iterations) + 1
+    new_id = f"iteracion_{next_num}"
+    new_dir = project_dir / new_id
+    if new_dir.exists():
+        print(f"Error: la carpeta '{new_dir}' ya existe.", file=sys.stderr)
         return 1
 
     try:
-        if args.dry_run:
-            count = _copy_tree_clean(after_dir, dry_dir)
-            print(f"[dry-run] Copiados {count} archivos de despues/ -> despues_2/ (antes/ y despues/ intactos).")
-            return 0
+        copied = _copy_iteration_docs(source["path"], new_dir)
+        (new_dir / "feedback").mkdir(parents=True, exist_ok=True)
+        now = _utc_iso_now()
+        meta = {
+            "schemaVersion": "2.0",
+            "id": new_id,
+            "number": next_num,
+            "title": (args.title or "").strip() or f"Iteración {next_num}",
+            "status": args.status,
+            "description": (args.description or "").strip(),
+            "createdAt": now,
+            "updatedAt": now,
+            "updatedBy": (args.by or "Asistente IA").strip() or "Asistente IA",
+        }
+        _write_iteration_meta(new_dir, meta)
 
-        if args.archive and before_dir.is_dir():
-            if _is_symlink_or_junction(before_dir):
-                print(f"Error: '{before_dir}' es un enlace simbólico o junction y no se permite.", file=sys.stderr)
-                return 1
-            archive_base = Path(args.archive)
-            if not archive_base.is_absolute():
-                archive_base = root / archive_base
-            if _is_symlink_or_junction(archive_base):
-                print(f"Error: '{archive_base}' es un enlace simbólico o junction y no se permite.", file=sys.stderr)
-                return 1
-            stamp = _dt.datetime.now().strftime("ronda_%Y%m%d_%H%M%S")
-            arch_dest = archive_base / stamp
-            arch_dest.parent.mkdir(parents=True, exist_ok=True)
-            arch_count = _copy_tree_clean(before_dir, arch_dest)
-            print(f"Archivada versión anterior antes/ ({arch_count} archivos) en {arch_dest}.")
-
-        rotated_count = _copy_tree_clean(after_dir, before_dir)
-        print(f"Rotación completada: despues/ -> antes/ ({rotated_count} archivos). Ya puedes editar la nueva versión en despues/.")
-        return 0
+        if args.prev_status:
+            if args.prev_status not in ITERATION_STATUSES:
+                print(f"Aviso: --prev-status inválido '{args.prev_status}', se omite.", file=sys.stderr)
+            else:
+                prev_meta = dict(source["meta"])
+                prev_meta["status"] = args.prev_status
+                prev_meta["updatedAt"] = now
+                prev_meta["updatedBy"] = meta["updatedBy"]
+                _write_iteration_meta(source["path"], prev_meta)
     except ValueError as exc:
         print(f"Error de seguridad: {exc}", file=sys.stderr)
         return 1
 
+    print(f"Creada {new_id}/ ({copied} docs copiados desde {source['id']}/, estado: {meta['status']}).")
+    return 0
+
+
+def cmd_set_status(args: argparse.Namespace) -> int:
+    project_dir = Path(args.project).resolve()
+    iterations = _discover_iterations(project_dir)
+    target = _resolve_iteration(iterations, args.iteration)
+
+    if args.status not in ITERATION_STATUSES:
+        print(f"Error: estado inválido '{args.status}'. Válidos: {', '.join(ITERATION_STATUSES)}", file=sys.stderr)
+        return 1
+
+    meta = dict(target["meta"])
+    meta["status"] = args.status
+    if args.title is not None:
+        meta["title"] = args.title.strip() or f"Iteración {target['number']}"
+    if args.description is not None:
+        meta["description"] = args.description.strip()
+    meta["updatedAt"] = _utc_iso_now()
+    meta["updatedBy"] = (args.by or meta.get("updatedBy") or "Coordinador").strip()
+
+    try:
+        out_path = _write_iteration_meta(target["path"], meta)
+    except ValueError as exc:
+        print(f"Error de seguridad: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Actualizado {out_path} -> estado '{meta['status']}' ({ITERATION_STATUS_LABELS[meta['status']]}).")
+    return 0
+
 
 def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
-    root = Path(args.root).resolve()
-    feedback_dir = root / "feedback"
+    project_dir = Path(args.project).resolve()
+    iterations = _discover_iterations(project_dir)
+    target = _resolve_iteration(iterations, args.iteration)
+    feedback_dir = target["path"] / "feedback"
     feedback_dir.mkdir(parents=True, exist_ok=True)
 
     replies_path = Path(args.replies_json)
     if not replies_path.is_absolute():
-        replies_path = root / replies_path
+        replies_path = project_dir / replies_path
     raw_replies = json.loads(replies_path.read_text(encoding="utf-8-sig"))
     if isinstance(raw_replies, dict) and isinstance(raw_replies.get("replies"), list):
         reply_specs = raw_replies["replies"]
@@ -467,13 +681,19 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
         print("Error: --replies-json debe ser una lista JSON o un objeto con clave 'replies'.", file=sys.stderr)
         return 1
 
+    # Resolve parentIds against target iteration and previous iteration (for carried-over threads)
     merged = _load_merged_feedback(feedback_dir)
+    idx = next(i for i, x in enumerate(iterations) if x["id"] == target["id"])
+    if idx > 0:
+        prev_merged = _load_merged_feedback(_find_feedback_dir(iterations[idx - 1]["path"]))
+        _merge_open_from_base(merged, prev_merged, iterations[idx - 1]["id"])
     parents_by_id = merged["commentsById"]
 
     out_file = feedback_dir / args.filename
     if _is_symlink_or_junction(out_file) or not _is_within_dir(feedback_dir, out_file):
         print(f"Error: ruta de salida no permitida en feedback/: '{out_file}'.", file=sys.stderr)
         return 1
+
     existing_comments: list[dict[str, Any]] = []
     if out_file.is_file():
         try:
@@ -487,7 +707,7 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
     now = _utc_iso_now()
     added = 0
 
-    for idx, spec in enumerate(reply_specs):
+    for idx_r, spec in enumerate(reply_specs):
         if not isinstance(spec, dict):
             continue
         pid = str(spec.get("parentId") or "").strip()
@@ -496,10 +716,10 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
             continue
         parent = parents_by_id.get(pid)
         if parent is None:
-            print(f"Aviso: parentId '{pid}' no encontrado en feedback/*.json; se omitirá.", file=sys.stderr)
+            print(f"Aviso: parentId '{pid}' no encontrado en {target['id']}/feedback/ ni en la iteración base; se omitirá.", file=sys.stderr)
             continue
 
-        cid = str(spec.get("id") or f"cmt_ai_{_dt.datetime.now(_dt.timezone.utc).strftime('%Y%m%d%H%M%S')}_{idx}_{pid[-6:]}")
+        cid = str(spec.get("id") or f"cmt_ai_{_dt.datetime.now(_dt.timezone.utc).strftime('%Y%m%d%H%M%S')}_{idx_r}_{pid[-6:]}")
         created = str(spec.get("createdAt") or (by_id[cid]["createdAt"] if cid in by_id else now))
         by_id[cid] = {
             "id": cid,
@@ -525,7 +745,7 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
         "schemaVersion": "1.2",
         "exportedAt": now,
         "reviewer": args.author,
-        "reportMeta": {"title": "Respuestas de revisión IA"},
+        "reportMeta": {"title": f"Respuestas de revisión IA — {target['id']}"},
         "summary": {
             "totalFiles": len({c["file"] for c in all_comments if c.get("file")}),
             "reviewedFiles": 0,
@@ -543,11 +763,18 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Asistente CLI para rondas de revisión Markdown con comparador.html")
+    parser = argparse.ArgumentParser(description="Asistente CLI para proyectos e iteraciones con comparador.html v2.0")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_exp = sub.add_parser("export", help="Fusiona feedback/*.json y exporta hilos para IA")
-    p_exp.add_argument("--root", default=".", help="Carpeta raíz del paquete de revisión")
+    p_list = sub.add_parser("list-iterations", help="Lista las iteraciones del proyecto con su estado y feedback")
+    p_list.add_argument("--project", default=".", help="Carpeta raíz del proyecto")
+    p_list.add_argument("--format", choices=("md", "json"), default="md", help="Formato de salida")
+    p_list.set_defaults(func=cmd_list_iterations)
+
+    p_exp = sub.add_parser("export", help="Fusiona feedback/*.json de una iteración y exporta hilos para IA")
+    p_exp.add_argument("--project", default=".", help="Carpeta raíz del proyecto")
+    p_exp.add_argument("--iteration", default=None, help="Iteración objetivo (por defecto: la última)")
+    p_exp.add_argument("--include-base-open", action="store_true", help="Incluir hilos abiertos de la iteración anterior")
     p_exp.add_argument("--include-resolved", action="store_true", help="Incluir también hilos ya resueltos")
     p_exp.add_argument("--include-approvals", action="store_true", help="Incluir comentarios de categoría aprobado")
     p_exp.add_argument("--no-protocol", action="store_true", help="Omitir bloque de protocolo IA en salida Markdown")
@@ -555,14 +782,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--out", default=None, help="Archivo de salida opcional")
     p_exp.set_defaults(func=cmd_export)
 
-    p_rot = sub.add_parser("rotate", help="Rota versiones: despues/ -> antes/ (o --dry-run a despues_2/)")
-    p_rot.add_argument("--root", default=".", help="Carpeta raíz del paquete de revisión")
-    p_rot.add_argument("--dry-run", action="store_true", help="Copia despues/ a despues_2/ sin tocar antes/ ni despues/")
-    p_rot.add_argument("--archive", default=None, help="Carpeta donde archivar la versión anterior antes/ (ej: historial)")
-    p_rot.set_defaults(func=cmd_rotate)
+    p_new = sub.add_parser("new-iteration", help="Crea iteracion_{N+1}/ copiando docs desde --from (sin feedback/)")
+    p_new.add_argument("--project", default=".", help="Carpeta raíz del proyecto")
+    p_new.add_argument("--from", dest="from_iteration", default=None, help="Iteración origen (por defecto: la última)")
+    p_new.add_argument("--status", default="draft", choices=ITERATION_STATUSES, help="Estado inicial de la nueva iteración")
+    p_new.add_argument("--prev-status", default=None, help="Opcional: actualizar estado de la iteración origen (ej: changes_requested)")
+    p_new.add_argument("--title", default=None, help="Título descriptivo para iteration.json")
+    p_new.add_argument("--description", default=None, help="Descripción para iteration.json")
+    p_new.add_argument("--by", default="Asistente IA", help="Autor de actualización en iteration.json")
+    p_new.set_defaults(func=cmd_new_iteration)
 
-    p_ai = sub.add_parser("write-ai-feedback", help="Genera feedback/feedback_ai_assistant.json con respuestas parentId")
-    p_ai.add_argument("--root", default=".", help="Carpeta raíz del paquete de revisión")
+    p_st = sub.add_parser("set-status", help="Actualiza estado y metadatos en iteracion_N/iteration.json")
+    p_st.add_argument("--project", default=".", help="Carpeta raíz del proyecto")
+    p_st.add_argument("--iteration", default=None, help="Iteración objetivo (por defecto: la última)")
+    p_st.add_argument("--status", required=True, choices=ITERATION_STATUSES, help="Nuevo estado")
+    p_st.add_argument("--title", default=None, help="Nuevo título opcional")
+    p_st.add_argument("--description", default=None, help="Nueva descripción opcional")
+    p_st.add_argument("--by", default=None, help="Autor de actualización")
+    p_st.set_defaults(func=cmd_set_status)
+
+    p_ai = sub.add_parser("write-ai-feedback", help="Escribe iteracion_N/feedback/feedback_ai_assistant.json")
+    p_ai.add_argument("--project", default=".", help="Carpeta raíz del proyecto")
+    p_ai.add_argument("--iteration", default=None, help="Iteración objetivo (por defecto: la última)")
     p_ai.add_argument("--replies-json", required=True, help="Archivo JSON con lista de {parentId, text}")
     p_ai.add_argument("--author", default="Asistente IA", help="Nombre de revisor en el JSON de salida")
     p_ai.add_argument("--filename", default="feedback_ai_assistant.json", help="Nombre del archivo en feedback/")
@@ -575,7 +816,11 @@ def main(argv: list[str] | None = None) -> int:
     _configure_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
