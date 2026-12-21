@@ -758,3 +758,73 @@ test('UX & Hooks: SHORTCUTS_LIST completo y pista de comparador interactivo en i
   assert.ok(imgBlk.html.includes('md-img-diff-grid'));
   assert.ok(imgBlk.html.includes('md-img-diff-hint'));
 });
+
+test('Carry-over recalculado: FeedbackManager y CommentRelocator preservan metadata carryOver y estado de verificación', () => {
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'María López' });
+  const carryPayload = JSON.stringify({
+    schemaVersion: '1.2',
+    reviewer: 'Carry-over Automático',
+    comments: [
+      {
+        id: 'cmt_co_1',
+        parentId: null,
+        file: 'politicas/normativa.md',
+        scope: 'line',
+        side: 'after',
+        lineNumber: 2,
+        excerpt: 'Antigüedad mínima de 3 meses.',
+        anchor: { lineNumber: 2, side: 'after', exactText: 'Antigüedad mínima de 3 meses.', contextBefore: '# Norma', contextAfter: '', sectionHeading: '# Norma' },
+        category: 'question',
+        author: 'María López',
+        origin: 'human',
+        text: '¿Aplica en prueba?',
+        inheritedFrom: 'iteracion_2',
+        carryOver: {
+          fromIteration: 'iteracion_2',
+          firstIteration: 'iteracion_1',
+          status: 'fuzzy',
+          note: 'Texto editado (original L2)',
+          previousFile: 'normativa-old.md',
+          previousLine: 2,
+          renamedFrom: 'normativa-old.md'
+        },
+        updatedAt: '2026-12-10T10:00:00.000Z'
+      }
+    ],
+    resolutions: {}
+  });
+
+  mgr.importFeedbackPayloads([{ filename: 'feedback_carryover.json', data: carryPayload }]);
+  const loaded = mgr.getComments({ onlyRoot: true })[0];
+  assert.equal(loaded.inheritedFrom, 'iteracion_2');
+  assert.equal(loaded.carryOver.status, 'fuzzy');
+  assert.equal(loaded.carryOver.firstIteration, 'iteracion_1');
+
+  // Untouched carried-over comment is excluded from onlyCurrentAuthor export
+  assert.equal(mgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 1 }).comments.length, 0);
+
+  // Deduplicates against importInheritedBasePayloads
+  const inh = mgr.importInheritedBasePayloads([{ filename: 'old.json', data: carryPayload }], 'iteracion_2');
+  assert.equal(inh.inheritedRoots, 0);
+
+  // CommentRelocator surfaces carryOver.status === 'fuzzy' even in baseline-only mode when line matches exactly
+  const reloc = CommentRelocator.relocateCommentForFile(loaded, {
+    path: 'politicas/normativa.md',
+    oldText: '',
+    newText: '# Norma\nAntigüedad mínima de 3 meses.\n',
+    ops: []
+  });
+  assert.equal(reloc.lineNumber, 2);
+  assert.equal(reloc.status, 'fuzzy');
+
+  // Baseline-only mode maps carryOver.status === 'on_deleted' to outdated bar
+  const relocDel = CommentRelocator.relocateCommentForFile({
+    ...loaded,
+    carryOver: { ...loaded.carryOver, status: 'on_deleted', note: 'Línea eliminada' }
+  }, { path: 'politicas/normativa.md', oldText: '', newText: '# Norma\n', ops: [] });
+  assert.equal(relocDel.status, 'outdated');
+
+  // Editing promotes carried-over comment into current author's export
+  mgr.updateComment('cmt_co_1', { text: 'Editado por María' });
+  assert.equal(mgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 1 }).comments.length, 1);
+});

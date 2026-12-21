@@ -310,6 +310,8 @@ class TestReviewRoundHelper(unittest.TestCase):
             "reply_thread",
             "new_iteration",
             "set_iteration_status",
+            "reanchor_feedback",
+            "release_iteration",
         })
 
         def call(cid: int, name: str, arguments: dict) -> dict:
@@ -349,6 +351,159 @@ class TestReviewRoundHelper(unittest.TestCase):
         }))
         self.assertTrue(rep_res["ok"])
         ai_json = json.loads((self.project_dir / "iteracion_3" / "feedback" / "feedback_ai_assistant.json").read_text(encoding="utf-8"))
+        self.assertEqual(ai_json["comments"][0]["origin"], "ai")
+        self.assertEqual(ai_json["comments"][0]["round"], 3)
+
+        rean_res = json.loads(call(10, "reanchor_feedback", {
+            "project": proj,
+            "from_iteration": "iteracion_2",
+            "to_iteration": "iteracion_3",
+            "dry_run": True,
+        }))
+        self.assertEqual(rean_res["carriedRoots"], 2)
+
+        rel_res = json.loads(call(11, "release_iteration", {
+            "project": proj,
+            "from_iteration": "iteracion_2",
+            "to_iteration": "iteracion_3",
+            "status": "in_review",
+            "prev_status": "archived",
+            "title": "MCP Release 3",
+            "replies": [{"parentId": "cmt_prod_ana_2", "text": "Release MCP"}],
+        }))
+        self.assertEqual(rel_res["status"], "in_review")
+        self.assertEqual(rel_res["aiRepliesProcessed"], 1)
+        self.assertTrue((self.project_dir / "iteracion_3" / "feedback" / "feedback_carryover.json").is_file())
+
+    def test_reanchor_feedback_rename_chain_and_idempotency(self) -> None:
+        corp_copy = self.tmp_dir / "documentacion-corporativa"
+        shutil.copytree(ROOT_DIR / "proyectos" / "documentacion-corporativa", corp_copy)
+
+        # Dry run on iteracion_2 -> iteracion_3
+        code_dry, out_dry = self._run_cli([
+            "reanchor-feedback",
+            "--project", str(corp_copy),
+            "--from", "iteracion_2",
+            "--to", "iteracion_3",
+            "--dry-run",
+            "--format", "json",
+        ])
+        self.assertEqual(code_dry, 0)
+        dry_data = json.loads(out_dry)
+        self.assertTrue(dry_data["dryRun"])
+        self.assertFalse((corp_copy / "iteracion_3" / "feedback" / "feedback_carryover.json").exists())
+        self.assertGreaterEqual(dry_data["carriedRoots"], 5)
+
+        # Real write + idempotency check
+        code_1, out_1 = self._run_cli([
+            "reanchor-feedback",
+            "--project", str(corp_copy),
+            "--from", "iteracion_2",
+            "--to", "iteracion_3",
+            "--format", "json",
+        ])
+        self.assertEqual(code_1, 0)
+        d1 = json.loads(out_1)
+        carry_path = corp_copy / "iteracion_3" / "feedback" / "feedback_carryover.json"
+        self.assertTrue(carry_path.is_file())
+        carry_json = json.loads(carry_path.read_text(encoding="utf-8"))
+        self.assertEqual(carry_json["resolutions"], {})
+
+        # Verify Elena's rename-file comment (cmt_sample_elena_4) was relocated to politicas/normativa-trabajo-remoto.md
+        by_id = {c["id"]: c for c in carry_json["comments"]}
+        self.assertIn("cmt_sample_elena_4", by_id)
+        self.assertEqual(by_id["cmt_sample_elena_4"]["file"], "politicas/normativa-trabajo-remoto.md")
+        self.assertEqual(by_id["cmt_sample_elena_4"]["carryOver"]["renamedFrom"], "protocolo-teletrabajo.md")
+        self.assertEqual(by_id["cmt_sample_elena_4"]["inheritedFrom"], "iteracion_2")
+
+        # Verify second run is idempotent
+        code_2, out_2 = self._run_cli([
+            "reanchor-feedback",
+            "--project", str(corp_copy),
+            "--from", "iteracion_2",
+            "--to", "iteracion_3",
+            "--format", "json",
+        ])
+        self.assertEqual(code_2, 0)
+        d2 = json.loads(out_2)
+        self.assertEqual(d2["carriedRoots"], d1["carriedRoots"])
+
+        # Verify chain carry-over into new iteracion_4 preserves comments originating in iteracion_2
+        self._run_cli(["new-iteration", "--project", str(corp_copy), "--from", "iteracion_3"])
+        code_4, out_4 = self._run_cli([
+            "reanchor-feedback",
+            "--project", str(corp_copy),
+            "--from", "iteracion_3",
+            "--to", "iteracion_4",
+            "--format", "json",
+        ])
+        self.assertEqual(code_4, 0)
+        carry4 = json.loads((corp_copy / "iteracion_4" / "feedback" / "feedback_carryover.json").read_text(encoding="utf-8"))
+        c4_by_id = {c["id"]: c for c in carry4["comments"]}
+        self.assertIn("cmt_sample_elena_4", c4_by_id)
+        self.assertEqual(c4_by_id["cmt_sample_elena_4"]["carryOver"]["firstIteration"], "iteracion_2")
+        self.assertEqual(c4_by_id["cmt_sample_elena_4"]["inheritedFrom"], "iteracion_3")
+
+        # Path traversal guard on --filename
+        code_bad, _ = self._run_cli([
+            "reanchor-feedback",
+            "--project", str(corp_copy),
+            "--from", "iteracion_2",
+            "--to", "iteracion_3",
+            "--filename", "../bad.json",
+        ])
+        self.assertEqual(code_bad, 1)
+        self.assertFalse((corp_copy / "iteracion_3" / "bad.json").exists())
+
+    def test_release_iteration_cli_orchestrator(self) -> None:
+        self._run_cli(["new-iteration", "--project", str(self.project_dir), "--status", "draft"])
+        replies_file = self.tmp_dir / "rel_replies.json"
+        replies_file.write_text(
+            json.dumps([{"parentId": "cmt_prod_ana_2", "text": "Publicado en release 3."}]),
+            encoding="utf-8",
+        )
+
+        # Dry run leaves disk untouched
+        code_dry, out_dry = self._run_cli([
+            "release-iteration",
+            "--project", str(self.project_dir),
+            "--from", "iteracion_2",
+            "--to", "iteracion_3",
+            "--replies-json", str(replies_file),
+            "--status", "in_review",
+            "--prev-status", "archived",
+            "--dry-run",
+            "--format", "json",
+        ])
+        self.assertEqual(code_dry, 0)
+        self.assertTrue(json.loads(out_dry)["dryRun"])
+        self.assertFalse((self.project_dir / "iteracion_3" / "feedback" / "feedback_carryover.json").exists())
+
+        # Real release
+        code_rel, out_rel = self._run_cli([
+            "release-iteration",
+            "--project", str(self.project_dir),
+            "--from", "iteracion_2",
+            "--to", "iteracion_3",
+            "--replies-json", str(replies_file),
+            "--status", "in_review",
+            "--prev-status", "archived",
+            "--title", "Release 3",
+            "--format", "json",
+        ])
+        self.assertEqual(code_rel, 0)
+        res = json.loads(out_rel)
+        self.assertEqual(res["aiRepliesProcessed"], 1)
+        self.assertEqual(res["reanchor"]["carriedRoots"], 2)
+
+        meta2 = json.loads((self.project_dir / "iteracion_2" / "iteration.json").read_text(encoding="utf-8"))
+        meta3 = json.loads((self.project_dir / "iteracion_3" / "iteration.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta2["status"], "archived")
+        self.assertEqual(meta3["status"], "in_review")
+        self.assertEqual(meta3["title"], "Release 3")
+
+        ai_json = json.loads((self.project_dir / "iteracion_3" / "feedback" / "feedback_ai_assistant.json").read_text(encoding="utf-8"))
+        self.assertEqual(ai_json["resolutions"], {})
         self.assertEqual(ai_json["comments"][0]["origin"], "ai")
         self.assertEqual(ai_json["comments"][0]["round"], 3)
 

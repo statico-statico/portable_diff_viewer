@@ -29,10 +29,12 @@ Use `.github/skills/markdown-review-round/scripts/review_round_helper.py` (Pytho
 - `new-iteration`: creates `iteracion_{N+1}/` copying documents (excluding `feedback/` and `iteration.json`) from `--from` (default: latest), creates `iteration.json`, and optionally updates `--prev-status`.
 - `set-status`: updates `status` (`draft | in_review | changes_requested | approved | archived`), `title`, and `description` in `iteration.json`.
 - `write-ai-feedback`: creates/updates `iteracion_N/feedback/feedback_ai_assistant.json` (`schemaVersion: "1.2"`, `origin: "ai"`, `--round N`, `resolutions: {}`), resolving `parentId` against both the target iteration and the previous iteration.
+- `reanchor-feedback`: recalculates anchors and file renames for all open threads across the iteration chain (`iteracion_1..N`) into `iteracion_{N+1}/feedback/feedback_carryover.json` (`resolutions: {}`, preserving original IDs and adding `carryOver` metadata so `comparador.html` keeps the verification banner).
+- `release-iteration`: atomic release orchestrator combining `reanchor-feedback`, optional `feedback_ai_assistant.json` replies (`--replies-json`), and `iteration.json` status updates (`--status`, `--prev-status`, `--title`, `--description`).
 
 ### Optional Local MCP Server (`review_round_mcp.py`)
 
-For MCP-capable agents (Claude Code, Cursor, Antigravity, Codex), `.github/skills/markdown-review-round/scripts/review_round_mcp.py` exposes 7 stdio JSON-RPC tools over the same workspace guards (`list_iterations`, `list_open_threads`, `get_file_diff`, `apply_suggestions`, `reply_thread`, `new_iteration`, `set_iteration_status`):
+For MCP-capable agents (Claude Code, Cursor, Antigravity, Codex), `.github/skills/markdown-review-round/scripts/review_round_mcp.py` exposes 9 stdio JSON-RPC tools over the same workspace guards (`list_iterations`, `list_open_threads`, `get_file_diff`, `apply_suggestions`, `reply_thread`, `new_iteration`, `set_iteration_status`, `reanchor_feedback`, `release_iteration`):
 
 ```json
 {
@@ -75,10 +77,18 @@ Then edit remaining Markdown files inside the newly created `iteracion_{N+1}/`:
 - Apply `suggestion.proposedText` verbatim when consistent with thread replies.
 - Skip/flag **DUDA (`question`)** threads awaiting human input.
 
-### 5. Write AI Replies
-Create a temporary JSON file with `[{ "parentId": "...", "text": "..." }]` (outside `feedback/`) and run:
+### 5. Write AI Replies / Release Iteration
+Either write AI replies separately:
 ```powershell
 python .github/skills/markdown-review-round/scripts/review_round_helper.py write-ai-feedback --project proyectos/documentacion-corporativa --iteration iteracion_4 --round 4 --replies-json path/to/replies.json
+```
+Or run the full release step (re-anchors open threads into `feedback_carryover.json`, writes AI replies, and updates iteration statuses):
+```powershell
+python .github/skills/markdown-review-round/scripts/review_round_helper.py release-iteration --project proyectos/documentacion-corporativa --from iteracion_3 --to iteracion_4 --replies-json path/to/replies.json --status in_review --prev-status archived --title "Iteración 4 · Ajustes finales"
+```
+To recalculate carried-over anchors standalone (supports `--dry-run` and `--no-chain`):
+```powershell
+python .github/skills/markdown-review-round/scripts/review_round_helper.py reanchor-feedback --project proyectos/documentacion-corporativa --from iteracion_3 --to iteracion_4 --dry-run
 ```
 
 ### 6. Verify

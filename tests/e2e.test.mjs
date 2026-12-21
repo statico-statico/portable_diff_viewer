@@ -289,6 +289,98 @@ test('E2E Browser: comparador.html landing, snapshot v2.0, TOC, evolución, veri
       assert.deepEqual(errors, []);
       await context.close();
     });
+
+    // 5. Baseline-only snapshot with feedback_carryover.json preserves inherited badge & verify-hint banner
+    await t.test('Snapshot baseline con feedback_carryover.json muestra badge heredado y verify-hint', async () => {
+      const rawHtml = fs.readFileSync(HTML_PATH, 'utf8');
+      const docText = '# Política Demo\n\nTexto actualizado por IA en la nueva iteración.\n';
+      const coJson = {
+        schemaVersion: '1.2',
+        reviewer: 'Carry-over Automático',
+        resolutions: {},
+        comments: [
+          {
+            id: 'cmt_e2e_co_1',
+            parentId: null,
+            file: 'politica.md',
+            scope: 'line',
+            side: 'after',
+            lineNumber: 3,
+            excerpt: 'Texto actualizado por IA en la nueva iteración.',
+            anchor: {
+              lineNumber: 3,
+              side: 'after',
+              exactText: 'Texto actualizado por IA en la nueva iteración.',
+              contextBefore: '',
+              contextAfter: '',
+              sectionHeading: '# Política Demo'
+            },
+            category: 'suggestion',
+            author: 'Elena Torres',
+            origin: 'human',
+            text: 'Revisar redacción tras release.',
+            inheritedFrom: 'iteracion_1',
+            carryOver: {
+              fromIteration: 'iteracion_1',
+              firstIteration: 'iteracion_1',
+              status: 'fuzzy',
+              note: 'Texto editado (original L3)',
+              previousFile: 'politica.md',
+              previousLine: 3
+            },
+            createdAt: '2026-12-20T10:00:00.000Z',
+            updatedAt: '2026-12-20T10:00:00.000Z'
+          }
+        ]
+      };
+      const proj = {
+        id: 'co-demo',
+        name: 'Demo Carry-over',
+        description: '',
+        meta: { schemaVersion: '2.0', name: 'Demo Carry-over' },
+        sharedAssets: {},
+        iterations: [
+          {
+            id: 'iteracion_2',
+            number: 2,
+            meta: { id: 'iteracion_2', number: 2, title: 'Iter 2', status: 'in_review' },
+            textMap: { 'politica.md': docText },
+            assets: {},
+            feedbackJsonEntries: [{ filename: 'feedback_carryover.json', rawText: JSON.stringify(coJson) }]
+          }
+        ]
+      };
+      const snap = SnapshotExporter.buildProjectSnapshotPayload({
+        project: proj,
+        selectedBaseId: null,
+        selectedTargetId: 'iteracion_2',
+        includeAllIterations: true,
+        includeComments: true,
+        reportMeta: { title: 'Snapshot Carry-over E2E' }
+      });
+      const coPath = path.join(os.tmpdir(), `comparador_co_e2e_${Date.now()}.html`);
+      fs.writeFileSync(coPath, SnapshotExporter.buildSnapshotHtml(rawHtml, snap), 'utf8');
+
+      const page = await browser.newPage({ viewport: { width: 1366, height: 860 } });
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+
+      try {
+        await page.goto(pathToFileURL(coPath).href, { waitUntil: 'load' });
+        await page.waitForSelector('.workspace-view');
+        await page.waitForSelector('.pill-base');
+        await page.click('button:has-text("Expandir")');
+        await page.waitForSelector('.inherited-badge');
+        await page.waitForSelector('.verify-hint-banner');
+        const badgeTxt = await page.textContent('.inherited-badge');
+        assert.ok(badgeTxt && badgeTxt.includes('iteracion_1'));
+        assert.deepEqual(errors, []);
+      } finally {
+        await page.close();
+        if (fs.existsSync(coPath)) fs.unlinkSync(coPath);
+      }
+    });
   } finally {
     await browser.close();
     if (tempSnapPath && fs.existsSync(tempSnapPath)) {

@@ -87,7 +87,8 @@ Consulta [.github/skills/markdown-review-round/SKILL.md](.github/skills/markdown
   - Badges de procedencia IA (**`🤖 IA`**, **`Ronda N`**) y aviso de respuesta IA pendiente de verificación humana.
   - Formatos adicionales en **Exportar para IA**: **Unified Diff (`.diff`)** y **CriticMarkup (`.critic.md`)**.
   - Subcomando CLI **`apply-suggestions`** (aplicación determinista de sugerencias literales con `--dry-run` y `--include-base-open`).
-  - Servidor MCP local sin dependencias: `.github/skills/markdown-review-round/scripts/review_round_mcp.py`.
+  - Subcomandos CLI **`reanchor-feedback`** y **`release-iteration`**: recalculan anclas y renombrados de hilos abiertos (cadena `1 → 2 → ... → N`) en `iteracion_{N+1}/feedback/feedback_carryover.json` preservando el banner de verificación humana en `comparador.html` (`carryOver`, `resolutions: {}`), escriben respuestas IA y actualizan estados en un solo paso.
+  - Servidor MCP local sin dependencias: `.github/skills/markdown-review-round/scripts/review_round_mcp.py` (9 herramientas).
 - **Guardado resiliente, atajos y comparador de imágenes:**
   - Atajo **`Ctrl / ⌘ + S`** para guardar feedback y botón **`↻ Reintentar`** (más notificación de alerta) cuando falla la escritura en `feedback/`.
   - Modal de atajos de teclado (**`?`** / botón `⌨️`) con todos los atajos de navegación, guardado y búsqueda.

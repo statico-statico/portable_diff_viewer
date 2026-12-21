@@ -90,7 +90,18 @@ export default function CommentCard({
             {comment.lineNumber ? `Línea ${comment.lineNumber}` : 'Archivo'}
           </span>
           {comment.inheritedFrom && (
-            <span className="inherited-badge" title={`Hilo abierto heredado de ${comment.inheritedFrom}`}>
+            <span
+              className="inherited-badge"
+              title={[
+                `Hilo abierto heredado de ${comment.inheritedFrom}`,
+                comment.carryOver && comment.carryOver.firstIteration && comment.carryOver.firstIteration !== comment.inheritedFrom
+                  ? `origen: ${comment.carryOver.firstIteration}`
+                  : '',
+                comment.carryOver && comment.carryOver.renamedFrom
+                  ? `renombrado desde ${comment.carryOver.renamedFrom}`
+                  : ''
+              ].filter(Boolean).join(' · ')}
+            >
               🔗 {comment.inheritedFrom}
             </span>
           )}
@@ -174,7 +185,7 @@ export default function CommentCard({
       ) : (
         <>
           <div className="comment-body">{comment.text}</div>
-          {comment.inheritedFrom && !isResolved && relocInfo && (relocInfo.status === 'fuzzy' || relocInfo.status === 'projected' || relocInfo.status === 'on_deleted') && (
+          {comment.inheritedFrom && !isResolved && relocInfo && (relocInfo.status === 'fuzzy' || relocInfo.status === 'projected' || relocInfo.status === 'on_deleted' || relocInfo.status === 'section_fallback') && (
             <div className={`verify-hint-banner${relocInfo.status === 'on_deleted' ? ' is-deleted' : ''}`}>
               <span>
                 {relocInfo.status === 'on_deleted'
