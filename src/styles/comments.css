@@ -166,6 +166,27 @@
   color: var(--accent);
 }
 
+.verify-hint-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-top: 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--add-border);
+  background: var(--add-bg);
+  color: var(--add-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.verify-hint-banner.is-deleted {
+  border-color: var(--mod-border);
+  background: var(--mod-bg);
+  color: var(--mod-text);
+}
+
 .comment-quote {
   font-family: var(--font-mono);
   font-size: 11px;

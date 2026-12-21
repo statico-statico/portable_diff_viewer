@@ -16,3 +16,6 @@ Se enviará un correo informativo con 10 días de antelación y una guía rápid
 - [ ] Equipo de soporte formado en el nuevo portal.
 - [ ] Panel de monitorización verificado.
 - [ ] Plan de contingencia aprobado por Dirección.
+
+> [!TIP]
+> El despliegue por oleadas permite validar métricas de latencia y soporte con el primer grupo antes de abrir el acceso general.

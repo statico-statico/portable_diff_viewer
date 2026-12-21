@@ -10,6 +10,7 @@ export default function IterationBar({
   onSelectBase,
   onQuickStatusChange,
   onOpenIterationModal,
+  onOpenProjectSummary,
   canInheritBaseThreads,
   includeBaseOpenThreads,
   baseOpenThreadsCount,
@@ -95,6 +96,17 @@ export default function IterationBar({
         >
           ℹ Iteración
         </button>
+
+        {onOpenProjectSummary && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onOpenProjectSummary}
+            title="Ver resumen ejecutivo del proyecto entre iteraciones"
+          >
+            📈 Proyecto
+          </button>
+        )}
 
         {canInheritBaseThreads && (
           <button

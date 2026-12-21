@@ -48,6 +48,67 @@
   overflow: auto;
   margin-top: 10px;
 }
+
+/* Approval Gate Modal */
+.gate-warning-banner {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--del-border);
+  background: var(--del-bg);
+  color: var(--del-text);
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.gate-blocker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.gate-blocker-item {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--del-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.gate-blocker-item:hover {
+  background: var(--surface-hover);
+}
+.gate-blocker-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+
+table.project-summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+table.project-summary-table th,
+table.project-summary-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  text-align: left;
+  vertical-align: middle;
+}
+table.project-summary-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  font-weight: 600;
+  z-index: 2;
+}
+table.project-summary-table tbody tr { cursor: pointer; }
+table.project-summary-table tbody tr:hover { background: var(--surface-hover); }
 .modal-actions {
   display: flex;
   justify-content: flex-end;

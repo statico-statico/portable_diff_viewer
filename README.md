@@ -66,15 +66,30 @@ Consulta [.github/skills/markdown-review-round/SKILL.md](.github/skills/markdown
 
 ---
 
+## Novedades clave en v2.0+
+
+- **Gate de aprobación:** impide marcar una iteración como `✅ Aprobada` sin aviso si quedan bloqueantes abiertos.
+- **Auto-refresco ampliado:** vigila `feedback/*.json`, cambios de estado en `iteration.json` y nuevas carpetas `iteracion_{N+1}/` creadas en disco.
+- **Badge de verificación en hilos heredados:** destaca hilos traídos de la iteración anterior cuyo texto ya cambió (`fuzzy`/`projected`/`on_deleted`) con botón rápido **✓ Marcar resuelto**.
+- **Índice navegable (TOC) en Visual Markdown:** navegación por secciones `H1–H3` con indicadores de cambios y comentarios abiertos.
+- **Evolución de archivo y Resumen ejecutivo de proyecto:** barra de evolución por iteración en el encabezado del archivo y modal **📈 Proyecto** exportable a acta Markdown.
+- **Alertas Markdown corporativas (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`)** y **persistencia de preferencias + borradores locales por `proyecto::iteración`**.
+- **Gestión de `project.json`:** edición de nombre/descripción y creación de nuevos proyectos (`+ Nuevo proyecto`) desde la galería.
+
+---
+
 ## Desarrollo (React.js + CSS3 + Vite)
 
-Requiere Node.js 18+:
+Requiere Node.js 18+ (y Python 3.9+ para tests del helper):
 
 ```powershell
-npm install      # Instalar dependencias de desarrollo (solo devs)
-npm run dev      # Servidor local de desarrollo con HMR
-npm run build    # Compila dist/ y genera comparador.html autocontenido
-npm test         # Ejecuta la suite automatizada en Node.js
+npm install        # Instalar dependencias de desarrollo (solo devs)
+npm run dev        # Servidor local de desarrollo con HMR
+npm run build      # Compila dist/ y genera comparador.html autocontenido
+npm test           # Tests unitarios e integración (Node.js)
+npm run test:py    # Tests unittest de review_round_helper.py (Python)
+npm run test:e2e   # Tests E2E en navegador real Chrome/Edge (playwright-core)
+npm run test:all   # Ejecuta las tres suites
 ```
 
 Los usuarios finales **no** necesitan Node.js ni `node_modules/`: solo necesitan `comparador.html`.

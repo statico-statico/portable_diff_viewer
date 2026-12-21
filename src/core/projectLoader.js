@@ -696,6 +696,284 @@ async function writeIterationMetaToHandle(rootDirHandle, projectDirSegments, ite
   await writable.close();
 }
 
+function slugifyProjectName(name) {
+  const clean = stripAccents(name || '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return clean || 'nuevo-proyecto';
+}
+
+function isValidProjectSlug(slug) {
+  return /^[a-z0-9][a-z0-9_-]{0,48}$/.test(String(slug || ''));
+}
+
+function serializeProjectMeta(meta, updatedBy) {
+  const now = new Date().toISOString();
+  const obj = meta && typeof meta === 'object' ? meta : {};
+  return {
+    schemaVersion: '2.0',
+    name: String(obj.name || '').trim() || 'Proyecto',
+    description: typeof obj.description === 'string' ? obj.description.trim() : '',
+    createdAt: typeof obj.createdAt === 'string' && obj.createdAt ? obj.createdAt : now,
+    updatedAt: now,
+    updatedBy: String(updatedBy || obj.updatedBy || 'Anónimo').trim() || 'Anónimo'
+  };
+}
+
+async function writeProjectMetaToHandle(rootDirHandle, projectDirSegments, jsonText) {
+  const projHandle = await resolveSubdirHandle(rootDirHandle, projectDirSegments || [], false);
+  if (!projHandle) throw new Error('No se encontró la carpeta del proyecto.');
+  const fileHandle = await projHandle.getFileHandle('project.json', { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(jsonText);
+  await writable.close();
+}
+
+async function createProjectInHandle(rootDirHandle, wrapperSegments, { slug, name, description, author }) {
+  const cleanSlug = String(slug || '').trim().toLowerCase();
+  if (!isValidProjectSlug(cleanSlug)) {
+    throw new Error('Identificador de carpeta inválido (usa solo letras minúsculas, números, guiones o guiones bajos).');
+  }
+  const parentHandle = await resolveSubdirHandle(rootDirHandle, wrapperSegments || [], true);
+  if (!parentHandle) throw new Error('No se pudo acceder a la carpeta contenedora de proyectos.');
+
+  const projHandle = await parentHandle.getDirectoryHandle(cleanSlug, { create: true });
+  const projMeta = serializeProjectMeta({ name: name || prettifySlug(cleanSlug), description: description || '' }, author);
+  const projMetaFile = await projHandle.getFileHandle('project.json', { create: true });
+  const pmW = await projMetaFile.createWritable();
+  await pmW.write(JSON.stringify(projMeta, null, 2) + '\n');
+  await pmW.close();
+
+  const iter1Handle = await projHandle.getDirectoryHandle('iteracion_1', { create: true });
+  await iter1Handle.getDirectoryHandle('feedback', { create: true });
+
+  const now = new Date().toISOString();
+  const iter1Meta = {
+    schemaVersion: '2.0',
+    id: 'iteracion_1',
+    number: 1,
+    title: 'Iteración 1 · Borrador inicial',
+    status: 'draft',
+    description: 'Iteración inicial creada desde Comparador Portable.',
+    createdAt: now,
+    updatedAt: now,
+    updatedBy: String(author || 'Anónimo').trim() || 'Anónimo'
+  };
+  const imFile = await iter1Handle.getFileHandle('iteration.json', { create: true });
+  const imW = await imFile.createWritable();
+  await imW.write(JSON.stringify(iter1Meta, null, 2) + '\n');
+  await imW.close();
+
+  const initialDocName = 'documento-inicial.md';
+  const initialDocContent = `# ${projMeta.name}\n\n${projMeta.description ? `${projMeta.description}\n\n` : ''}> [!NOTE]\n> Añade tus documentos Markdown en \`iteracion_1/\` y crea \`iteracion_2/\` cuando comiences la siguiente revisión.\n`;
+  const docFile = await iter1Handle.getFileHandle(initialDocName, { create: true });
+  const dfW = await docFile.createWritable();
+  await dfW.write(initialDocContent);
+  await dfW.close();
+
+  return {
+    id: cleanSlug,
+    name: projMeta.name,
+    description: projMeta.description,
+    meta: projMeta,
+    dirSegments: (wrapperSegments || []).concat([cleanSlug]),
+    sharedAssets: Object.create(null),
+    iterations: [
+      {
+        id: 'iteracion_1',
+        number: 1,
+        meta: iter1Meta,
+        textMap: { [initialDocName]: initialDocContent },
+        assets: Object.create(null),
+        feedbackJsonEntries: []
+      }
+    ]
+  };
+}
+
+async function scanProjectUpdatesFromHandle(rootDirHandle, project) {
+  const updatedMetas = [];
+  const newIterations = [];
+  if (!rootDirHandle || !project || typeof rootDirHandle.getDirectoryHandle !== 'function') {
+    return { updatedMetas, newIterations };
+  }
+
+  const projHandle = await resolveSubdirHandle(rootDirHandle, project.dirSegments || [], false);
+  if (!projHandle || typeof projHandle.entries !== 'function') {
+    return { updatedMetas, newIterations };
+  }
+
+  const existingById = Object.create(null);
+  (project.iterations || []).forEach((it) => { existingById[it.id] = it; });
+
+  for await (const pair of projHandle.entries()) {
+    const name = pair[0];
+    const handle = pair[1];
+    if (!handle || handle.kind !== 'directory') continue;
+    const iterInfo = IterationModel.parseIterationFolderName(name);
+    if (!iterInfo) continue;
+
+    if (existingById[name]) {
+      const cur = existingById[name];
+      try {
+        const metaHandle = await handle.getFileHandle('iteration.json', { create: false });
+        const metaFile = await metaHandle.getFile();
+        const metaRaw = await metaFile.text();
+        const nextMeta = IterationModel.normalizeIterationMeta(metaRaw, name, iterInfo.number);
+        const changed = (
+          nextMeta.status !== cur.meta.status ||
+          nextMeta.title !== cur.meta.title ||
+          nextMeta.description !== cur.meta.description ||
+          nextMeta.updatedAt !== cur.meta.updatedAt
+        );
+        if (changed) {
+          updatedMetas.push({ id: name, prevMeta: cur.meta, nextMeta });
+        }
+      } catch {}
+    } else {
+      try {
+        const rawEntries = await readFromDirectoryHandle(handle, '');
+        let metaRaw = null;
+        const textMap = Object.create(null);
+        const assets = Object.create(null);
+        const feedbackJsonEntries = [];
+
+        for (let i = 0; i < rawEntries.length; i++) {
+          const item = rawEntries[i];
+          const rel = normalizePath(item.relativePath);
+          if (rel.toLowerCase() === 'iteration.json' && !isBinaryContent(item.text)) {
+            metaRaw = item.text;
+            continue;
+          }
+          const subSlash = rel.indexOf('/');
+          if (subSlash !== -1) {
+            const subTop = rel.slice(0, subSlash);
+            const subRest = rel.slice(subSlash + 1);
+            if (FEEDBACK_ALIASES.indexOf(stripAccents(subTop)) !== -1) {
+              if (/\.json$/i.test(subRest) && !isBinaryContent(item.text)) {
+                feedbackJsonEntries.push({ filename: subRest, rawText: item.text });
+              }
+              continue;
+            }
+          }
+          if (item.isAsset && item.dataUrl) {
+            assets[rel] = item.dataUrl;
+          } else if (!isBinaryContent(item.text) && isSupportedTextFile(rel)) {
+            textMap[rel] = item.text;
+          }
+        }
+
+        const meta = IterationModel.normalizeIterationMeta(metaRaw, name, iterInfo.number);
+        newIterations.push({
+          id: name,
+          number: meta.number,
+          meta,
+          textMap,
+          assets,
+          feedbackJsonEntries: feedbackJsonEntries.sort((a, b) => a.filename.localeCompare(b.filename, 'es'))
+        });
+      } catch {}
+    }
+  }
+
+  return {
+    updatedMetas,
+    newIterations: IterationModel.sortIterations(newIterations)
+  };
+}
+
+function computeFileEvolution(project, filePath) {
+  if (!project || !filePath || !Array.isArray(project.iterations)) return [];
+  const iterations = project.iterations;
+  const out = [];
+
+  for (let i = 0; i < iterations.length; i++) {
+    const it = iterations[i];
+    const inCur = Object.prototype.hasOwnProperty.call(it.textMap || {}, filePath);
+    const curText = inCur ? it.textMap[filePath] : '';
+    const prevIt = i > 0 ? iterations[i - 1] : null;
+    const inPrev = prevIt ? Object.prototype.hasOwnProperty.call(prevIt.textMap || {}, filePath) : false;
+    const prevText = inPrev ? prevIt.textMap[filePath] : '';
+
+    if (i === 0) {
+      out.push({
+        iterationId: it.id,
+        number: it.number,
+        title: (it.meta && it.meta.title) || it.id,
+        status: inCur ? 'baseline' : 'absent',
+        present: inCur,
+        additions: 0,
+        deletions: 0
+      });
+      continue;
+    }
+
+    if (!inPrev && !inCur) {
+      out.push({
+        iterationId: it.id,
+        number: it.number,
+        title: (it.meta && it.meta.title) || it.id,
+        status: 'absent',
+        present: false,
+        additions: 0,
+        deletions: 0
+      });
+    } else if (!inPrev && inCur) {
+      const addedLines = DiffEngine.splitLines(curText).length;
+      out.push({
+        iterationId: it.id,
+        number: it.number,
+        title: (it.meta && it.meta.title) || it.id,
+        status: 'added',
+        present: true,
+        additions: addedLines,
+        deletions: 0
+      });
+    } else if (inPrev && !inCur) {
+      const delLines = DiffEngine.splitLines(prevText).length;
+      out.push({
+        iterationId: it.id,
+        number: it.number,
+        title: (it.meta && it.meta.title) || it.id,
+        status: 'deleted',
+        present: false,
+        additions: 0,
+        deletions: delLines
+      });
+    } else if (curText === prevText) {
+      out.push({
+        iterationId: it.id,
+        number: it.number,
+        title: (it.meta && it.meta.title) || it.id,
+        status: 'unchanged',
+        present: true,
+        additions: 0,
+        deletions: 0
+      });
+    } else {
+      const ops = DiffEngine.diffLines(prevText, curText);
+      let additions = 0;
+      let deletions = 0;
+      for (let j = 0; j < ops.length; j++) {
+        if (ops[j].type === 'insert') additions++;
+        else if (ops[j].type === 'delete') deletions++;
+      }
+      out.push({
+        iterationId: it.id,
+        number: it.number,
+        title: (it.meta && it.meta.title) || it.id,
+        status: additions > 0 || deletions > 0 ? 'modified' : 'unchanged',
+        present: true,
+        additions,
+        deletions
+      });
+    }
+  }
+
+  return out;
+}
+
 export const ProjectLoader = {
   normalizePath,
   stripAccents,
@@ -704,8 +982,12 @@ export const ProjectLoader = {
   isMarkdownFile,
   isImageFile,
   isSupportedTextFile,
+  slugifyProjectName,
+  isValidProjectSlug,
+  serializeProjectMeta,
   classifyWorkspaceEntries,
   computeComparison,
+  computeFileEvolution,
   searchContent,
   resolveSubdirHandle,
   readFromDirectoryHandle,
@@ -713,5 +995,8 @@ export const ProjectLoader = {
   readFromFileList,
   readFeedbackFromIterationHandle,
   writeFeedbackToIterationHandle,
-  writeIterationMetaToHandle
+  writeIterationMetaToHandle,
+  writeProjectMetaToHandle,
+  createProjectInHandle,
+  scanProjectUpdatesFromHandle
 };

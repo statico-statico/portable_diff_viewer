@@ -4,6 +4,20 @@
 
 import { DiffEngine } from './diffEngine.js';
 
+const ALERT_TYPES = {
+  note: { label: 'Nota', icon: 'ℹ️' },
+  tip: { label: 'Consejo', icon: '💡' },
+  important: { label: 'Importante', icon: '📌' },
+  warning: { label: 'Aviso', icon: '⚠️' },
+  caution: { label: 'Precaución', icon: '🛑' }
+};
+
+function renderAlertBlock(alertKind, bodyHtml, extraClass) {
+  const info = ALERT_TYPES[alertKind] || ALERT_TYPES.note;
+  const cls = `md-alert md-alert-${alertKind}${extraClass ? ` ${extraClass}` : ''}`;
+  return `<div class="${cls}"><div class="md-alert-title">${info.icon} ${info.label}</div><div class="md-alert-body">${bodyHtml}</div></div>`;
+}
+
 function escapeHtml(str) {
   return String(str == null ? '' : str)
     .replace(/&/g, '&amp;')
@@ -335,13 +349,31 @@ function parseMarkdownBlocks(md) {
         qLines.push(lines[i].replace(/^\s*>\s?/, ''));
         i++;
       }
-      blocks.push({
-        type: 'blockquote',
-        text: qLines.join(' '),
-        raw: qRaw.join('\n'),
-        startLine,
-        endLine: i
-      });
+      const alertMatch = qLines.length > 0
+        ? qLines[0].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i)
+        : null;
+      if (alertMatch) {
+        const alertKind = alertMatch[1].toLowerCase();
+        const rest = [];
+        if (alertMatch[2]) rest.push(alertMatch[2]);
+        for (let ai = 1; ai < qLines.length; ai++) rest.push(qLines[ai]);
+        blocks.push({
+          type: 'alert',
+          alertKind,
+          text: rest.join(' ').trim(),
+          raw: qRaw.join('\n'),
+          startLine,
+          endLine: i
+        });
+      } else {
+        blocks.push({
+          type: 'blockquote',
+          text: qLines.join(' '),
+          raw: qRaw.join('\n'),
+          startLine,
+          endLine: i
+        });
+      }
       continue;
     }
 
@@ -415,6 +447,9 @@ function renderSingleBlock(block, extraClass, renderCtx) {
   }
   if (block.type === 'paragraph') {
     return `<p${cls}>${renderInlineMarkdown(block.text, renderCtx)}</p>`;
+  }
+  if (block.type === 'alert') {
+    return renderAlertBlock(block.alertKind, renderInlineMarkdown(block.text, renderCtx), extraClass);
   }
   if (block.type === 'blockquote') {
     return `<blockquote${cls}>${renderInlineMarkdown(block.text, renderCtx)}</blockquote>`;
@@ -590,6 +625,9 @@ function renderModifiedBlockPair(oldBlk, newBlk, renderCtx) {
   }
   if (oldBlk.type === 'paragraph' && newBlk.type === 'paragraph') {
     return `<p>${renderInlineWordDiff(oldBlk.text, newBlk.text).html}</p>`;
+  }
+  if (oldBlk.type === 'alert' && newBlk.type === 'alert') {
+    return renderAlertBlock(newBlk.alertKind, renderInlineWordDiff(oldBlk.text, newBlk.text).html, '');
   }
   if (oldBlk.type === 'blockquote' && newBlk.type === 'blockquote') {
     return `<blockquote>${renderInlineWordDiff(oldBlk.text, newBlk.text).html}</blockquote>`;

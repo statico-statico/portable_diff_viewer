@@ -13,6 +13,7 @@ import { DiffEngine } from './core/diffEngine.js';
 import { MarkdownVisualDiff } from './core/markdownVisualDiff.js';
 import { IterationModel } from './core/iterationModel.js';
 import { ProjectLoader } from './core/projectLoader.js';
+import { ProjectSummary } from './core/projectSummary.js';
 import { FeedbackManager } from './core/feedbackManager.js';
 import { CommentRelocator } from './core/commentRelocator.js';
 import { SnapshotExporter } from './core/snapshotExporter.js';
@@ -43,6 +44,7 @@ rootObj.__COMPARADOR_API__ = {
   MarkdownVisualDiff,
   IterationModel,
   ProjectLoader,
+  ProjectSummary,
   FeedbackManager,
   CommentRelocator,
   SnapshotExporter,

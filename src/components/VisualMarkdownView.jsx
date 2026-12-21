@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MarkdownVisualDiff } from '../core/markdownVisualDiff.js';
 import { isSameTarget, mapCommentsToBlocks, threadKeyForTarget } from '../utils/uiHelpers.js';
 import CommentThread, { BubbleButton } from './CommentThread.jsx';
@@ -143,6 +143,7 @@ function VisualBlock({
   return (
     <div
       className={cls}
+      data-block-wrap-index={String(blk.blockIndex)}
       data-thread-key={threadKey}
       data-line-ref={`${blk.side === 'before' ? 'b:' : 'a:'}${blk.startLine}`}
       data-line-range={`${blk.startLine}:${blk.endLine}`}
@@ -254,12 +255,107 @@ export default function VisualMarkdownView({
     );
   }
 
+  const [tocOpen, setTocOpen] = useState(true);
+
   const items = fullContext || baselineOnly
     ? blocks.map((b) => ({ type: 'block', block: b }))
     : MarkdownVisualDiff.buildVisualHunks(blocks, 1);
 
+  const tocItems = useMemo(() => {
+    const headings = [];
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (b.type !== 'heading') continue;
+      const lvlMatch = b.html.match(/^<h([1-3])/i);
+      const level = lvlMatch ? Number(lvlMatch[1]) : 9;
+      if (level > 3) continue;
+      const text = b.excerpt.replace(/^#{1,6}\s+/, '').trim() || `Sección L${b.startLine}`;
+      headings.push({
+        blockIndex: b.blockIndex,
+        level,
+        text,
+        startLine: b.startLine,
+        hasChanges: b.status !== 'equal',
+        openComments: 0,
+        hasBlocker: false
+      });
+    }
+    if (headings.length < 2) return [];
+
+    for (let h = 0; h < headings.length; h++) {
+      const startBlk = headings[h].blockIndex;
+      const endBlk = h + 1 < headings.length ? headings[h + 1].blockIndex : blocks.length;
+      for (let bi = startBlk; bi < endBlk; bi++) {
+        const blk = blocks[bi];
+        if (blk && blk.status !== 'equal') headings[h].hasChanges = true;
+        const cs = commentsByBlock[blk.blockIndex] || [];
+        for (let ci = 0; ci < cs.length; ci++) {
+          if (!commentActions.isCommentResolved(cs[ci].id)) {
+            headings[h].openComments++;
+            if (cs[ci].category === 'blocker') headings[h].hasBlocker = true;
+          }
+        }
+      }
+    }
+    return headings;
+  }, [blocks, commentsByBlock, commentActions.isCommentResolved]);
+
+  function jumpToHeading(blockIndex) {
+    const parentHunk = items.find(
+      (it) => it.type === 'collapsed' && it.blocks.some((b) => b.blockIndex === blockIndex)
+    );
+    if (parentHunk) {
+      const hunkKey = `${file.path}:${parentHunk.id}`;
+      if (!expandedHunks.has(hunkKey)) onExpandHunk(hunkKey);
+    }
+    setTimeout(() => {
+      const el = document.querySelector(`.md-block-wrap[data-block-wrap-index="${blockIndex}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.classList.remove('flash-highlight');
+        void el.offsetWidth;
+        el.classList.add('flash-highlight');
+      }
+    }, 30);
+  }
+
   return (
     <div className="md-visual-container md-rendered">
+      {tocItems.length >= 2 && (
+        <nav className="md-toc-box" aria-label="Índice del documento">
+          <button
+            type="button"
+            className="md-toc-header"
+            onClick={() => setTocOpen((v) => !v)}
+          >
+            <span>📑 Índice del documento ({tocItems.length} secciones)</span>
+            <span>{tocOpen ? '▾' : '▸'}</span>
+          </button>
+          {tocOpen && (
+            <div className="md-toc-list">
+              {tocItems.map((item) => (
+                <button
+                  key={item.blockIndex}
+                  type="button"
+                  className={`md-toc-item lvl-${item.level}`}
+                  onClick={() => jumpToHeading(item.blockIndex)}
+                >
+                  <span className="md-toc-label">
+                    {item.hasChanges && <span className="toc-change-dot" title="Sección con cambios" />}
+                    <span>{item.text}</span>
+                  </span>
+                  {item.openComments > 0 && (
+                    <span className={`toc-comment-pill${item.hasBlocker ? ' has-blocker' : ''}`}>
+                      {item.hasBlocker ? '🔴 ' : '💬 '}{item.openComments}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </nav>
+      )}
+
       {items.map((it) => {
         if (it.type === 'block') {
           const blk = it.block;

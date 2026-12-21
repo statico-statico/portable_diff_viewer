@@ -21,18 +21,32 @@ export default function AutoRefreshNotifications({ items, onDismiss, onOpenComme
             </span>
           </div>
           <div className="ar-notif-body">{n.message}</div>
-          {n.showCommentsAction && (
+          {(n.showCommentsAction || n.actionLabel) && (
             <div className="ar-notif-actions">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  onOpenComments();
-                  onDismiss(n.id);
-                }}
-              >
-                💬 Ver comentarios
-              </button>
+              {n.actionLabel && typeof n.onAction === 'function' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    n.onAction();
+                    onDismiss(n.id);
+                  }}
+                >
+                  {n.actionLabel}
+                </button>
+              )}
+              {n.showCommentsAction && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    onOpenComments();
+                    onDismiss(n.id);
+                  }}
+                >
+                  💬 Ver comentarios
+                </button>
+              )}
             </div>
           )}
         </div>

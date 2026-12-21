@@ -20,10 +20,14 @@ export default function ProjectPickerView({
   workspaceName,
   projects,
   author,
+  hasDirHandle,
   onEditAuthor,
   onToggleTheme,
   onChangeFolder,
-  onSelectProject
+  onSelectProject,
+  onCreateProject,
+  onEditProject,
+  onOpenProjectSummary
 }) {
   const [query, setQuery] = useState('');
 
@@ -61,6 +65,11 @@ export default function ProjectPickerView({
           <span className="pill pill-eq">{projects.length} proyectos</span>
         </div>
         <div className="topbar-group">
+          {hasDirHandle && onCreateProject && (
+            <button className="btn btn-primary btn-sm" type="button" onClick={onCreateProject}>
+              + Nuevo proyecto
+            </button>
+          )}
           <button className="btn btn-sm" type="button" onClick={onEditAuthor}>
             👤 {author || 'Definir nombre'}
           </button>
@@ -141,13 +150,35 @@ export default function ProjectPickerView({
                 </div>
 
                 <div className="project-card-footer">
-                  <span style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>
-                    {latest && latest.meta.updatedAt
-                      ? `Actualizado: ${formatShortDate(latest.meta.updatedAt)}`
-                      : latest
-                        ? latest.meta.title
-                        : ''}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {onOpenProjectSummary && (
+                      <button
+                        className="btn btn-sm btn-ghost btn-icon"
+                        type="button"
+                        title="Resumen ejecutivo del proyecto"
+                        onClick={() => onOpenProjectSummary(proj.id)}
+                      >
+                        📈
+                      </button>
+                    )}
+                    {onEditProject && (
+                      <button
+                        className="btn btn-sm btn-ghost btn-icon"
+                        type="button"
+                        title="Editar project.json"
+                        onClick={() => onEditProject(proj.id)}
+                      >
+                        ✏️
+                      </button>
+                    )}
+                    <span style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>
+                      {latest && latest.meta.updatedAt
+                        ? `Actualizado: ${formatShortDate(latest.meta.updatedAt)}`
+                        : latest
+                          ? latest.meta.title
+                          : ''}
+                    </span>
+                  </div>
                   <button
                     className="btn btn-primary btn-sm"
                     type="button"

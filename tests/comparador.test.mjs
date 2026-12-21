@@ -8,6 +8,7 @@ import { DiffEngine } from '../src/core/diffEngine.js';
 import { MarkdownVisualDiff } from '../src/core/markdownVisualDiff.js';
 import { IterationModel } from '../src/core/iterationModel.js';
 import { ProjectLoader } from '../src/core/projectLoader.js';
+import { ProjectSummary } from '../src/core/projectSummary.js';
 import { FeedbackManager } from '../src/core/feedbackManager.js';
 import { CommentRelocator } from '../src/core/commentRelocator.js';
 import { SnapshotExporter } from '../src/core/snapshotExporter.js';
@@ -391,4 +392,171 @@ test('SnapshotExporter v2.0 y comparador.html compilado autocontenido', () => {
   assert.equal(recovered.project.iterations.length, 2);
   assert.equal(recovered.project.iterations[1].textMap['a.md'], trickyMd);
   assert.equal(JSON.parse(recovered.project.iterations[1].feedbackJsonEntries[0].rawText).comments[0].text, '</script>$$');
+});
+
+test('FeedbackManager: getOpenBlockers y borradores recuperables por proyecto::iteración', () => {
+  const storage = createMemoryStorage();
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Lucía', storage });
+  mgr.setStorageKey('comparador_draft::projA::iteracion_2');
+
+  const b1 = mgr.addComment({ file: 'b.md', scope: 'line', lineNumber: 4, category: 'blocker', text: 'B1' });
+  mgr.addComment({ file: 'a.md', scope: 'file', category: 'blocker', text: 'B2' });
+  mgr.addComment({ file: 'a.md', scope: 'file', category: 'suggestion', text: 'S1' });
+  assert.equal(mgr.getOpenBlockers().length, 2);
+  assert.equal(mgr.getOpenBlockers()[0].file, 'a.md');
+
+  // Resolve one blocker
+  mgr.setCommentResolution(b1.id, 'resolved');
+  assert.equal(mgr.getOpenBlockers().length, 1);
+
+  // Draft should exist in storage while dirty
+  const draft = mgr.peekDraft('comparador_draft::projA::iteracion_2');
+  assert.ok(draft && draft.dirty && draft.comments.length === 3);
+
+  // Simulate reload on a fresh manager
+  const mgr2 = FeedbackManager.createManager({ initialAuthor: 'Lucía', storage });
+  const peeked = mgr2.peekDraft('comparador_draft::projA::iteracion_2');
+  mgr2.clearAll({ keepDraft: true });
+  mgr2.setStorageKey('comparador_draft::projA::iteracion_2');
+  mgr2.applyDraft(peeked);
+  assert.equal(mgr2.isDirty(), true);
+  assert.equal(mgr2.getComments({ onlyRoot: true }).length, 3);
+  assert.equal(mgr2.getOpenBlockers().length, 1);
+
+  // Saving clears draft
+  mgr2.markSaved();
+  assert.equal(mgr2.peekDraft('comparador_draft::projA::iteracion_2'), null);
+});
+
+test('MarkdownVisualDiff: alertas corporativas [!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION] y protección XSS', () => {
+  const md = [
+    '> [!NOTE]',
+    '> Información de referencia.',
+    '',
+    '> [!TIP]',
+    '> Consejo práctico con **negrita**.',
+    '',
+    '> [!WARNING]',
+    '> Atención <script>alert(1)</script>.'
+  ].join('\n');
+
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks('', md, { baselineOnly: true });
+  assert.equal(blocks.length, 3);
+  assert.equal(blocks[0].type, 'alert');
+  assert.ok(blocks[0].html.includes('md-alert-note') && blocks[0].html.includes('Nota'));
+  assert.ok(blocks[1].html.includes('md-alert-tip') && blocks[1].html.includes('<strong>negrita</strong>'));
+  assert.ok(blocks[2].html.includes('md-alert-warning') && !blocks[2].html.includes('<script>'));
+
+  const modBlocks = MarkdownVisualDiff.diffMarkdownBlocks(
+    '> [!IMPORTANT]\n> Plazo de 5 días.',
+    '> [!IMPORTANT]\n> Plazo de 10 días.'
+  );
+  assert.equal(modBlocks[0].status, 'modified');
+  assert.ok(modBlocks[0].html.includes('md-alert-important') && modBlocks[0].html.includes('<ins class="md-ins">10</ins>'));
+});
+
+test('ProjectLoader: evolución de archivo, detección en disco de iteration.json/nueva iteración y creación de proyecto', async () => {
+  const entries = walkDisk(PROYECTOS_DIR, 'proyectos');
+  const ws = ProjectLoader.classifyWorkspaceEntries(entries);
+  const corp = ws.projects.find((p) => p.id === 'documentacion-corporativa');
+
+  const evo = ProjectLoader.computeFileEvolution(corp, 'politica-vacaciones.md');
+  assert.equal(evo.length, 3);
+  assert.equal(evo[0].status, 'baseline');
+  assert.equal(evo[1].status, 'modified');
+  assert.equal(evo[2].status, 'modified');
+
+  const evoAdded = ProjectLoader.computeFileEvolution(corp, 'guias/nuevo-canal-soporte.md');
+  assert.equal(evoAdded[0].status, 'absent');
+  assert.equal(evoAdded[1].status, 'added');
+
+  // Slug validation
+  assert.equal(ProjectLoader.slugifyProjectName('Manual de Seguridad 2027!'), 'manual-de-seguridad-2027');
+  assert.equal(ProjectLoader.isValidProjectSlug('manual-2027'), true);
+  assert.equal(ProjectLoader.isValidProjectSlug('../evil'), false);
+
+  // Mock writable FS handle for createProjectInHandle & scanProjectUpdatesFromHandle
+  const makeMemoryDir = (initial = {}) => {
+    const map = new Map(Object.entries(initial));
+    return {
+      kind: 'directory',
+      _map: map,
+      async *entries() { for (const pair of map.entries()) yield pair; },
+      async getDirectoryHandle(name, opts) {
+        if (!map.has(name)) {
+          if (opts && opts.create) map.set(name, makeMemoryDir());
+          else throw new Error(`Missing dir ${name}`);
+        }
+        return map.get(name);
+      },
+      async getFileHandle(name, opts) {
+        if (!map.has(name)) {
+          if (opts && opts.create) {
+            const node = {
+              kind: 'file',
+              _content: '',
+              async getFile() { return { size: node._content.length, async text() { return node._content; } }; },
+              async createWritable() { return { async write(s) { node._content = String(s); }, async close() {} }; }
+            };
+            map.set(name, node);
+          } else {
+            throw new Error(`Missing file ${name}`);
+          }
+        }
+        return map.get(name);
+      }
+    };
+  };
+
+  const rootHandle = makeMemoryDir({ proyectos: makeMemoryDir() });
+  const created = await ProjectLoader.createProjectInHandle(rootHandle, ['proyectos'], {
+    slug: 'qa-demo',
+    name: 'QA Demo',
+    description: 'Proyecto de prueba',
+    author: 'Tester'
+  });
+  assert.equal(created.id, 'qa-demo');
+  assert.equal(created.iterations.length, 1);
+  assert.equal(created.iterations[0].meta.status, 'draft');
+  await assert.rejects(
+    () => ProjectLoader.createProjectInHandle(rootHandle, ['proyectos'], { slug: '../escape', name: 'Bad' }),
+    /inválido/i
+  );
+
+  // Simulate remote status update on iteracion_1 + new iteracion_2 added on disk
+  const projHandle = await ProjectLoader.resolveSubdirHandle(rootHandle, ['proyectos', 'qa-demo'], false);
+  const iter1Handle = await projHandle.getDirectoryHandle('iteracion_1', { create: false });
+  const im1 = await iter1Handle.getFileHandle('iteration.json', { create: false });
+  const w1 = await im1.createWritable();
+  await w1.write(JSON.stringify({ schemaVersion: '2.0', id: 'iteracion_1', number: 1, title: 'Iter 1', status: 'approved', updatedAt: '2026-12-21T19:30:00Z', updatedBy: 'Carlos' }));
+  await w1.close();
+
+  const iter2Handle = await projHandle.getDirectoryHandle('iteracion_2', { create: true });
+  const d2 = await iter2Handle.getFileHandle('doc.md', { create: true });
+  const wd2 = await d2.createWritable();
+  await wd2.write('# Nueva iteración 2\n');
+  await wd2.close();
+
+  const scan = await ProjectLoader.scanProjectUpdatesFromHandle(rootHandle, created);
+  assert.equal(scan.updatedMetas.length, 1);
+  assert.equal(scan.updatedMetas[0].nextMeta.status, 'approved');
+  assert.equal(scan.newIterations.length, 1);
+  assert.equal(scan.newIterations[0].id, 'iteracion_2');
+});
+
+test('ProjectSummary: resumen ejecutivo multi-iteración y acta Markdown', () => {
+  const entries = walkDisk(PROYECTOS_DIR, 'proyectos');
+  const ws = ProjectLoader.classifyWorkspaceEntries(entries);
+  const corp = ws.projects.find((p) => p.id === 'documentacion-corporativa');
+
+  const summary = ProjectSummary.buildProjectExecutiveSummary(corp);
+  assert.equal(summary.totals.totalIterations, 3);
+  assert.equal(summary.rows[0].isBaseline, true);
+  assert.equal(summary.rows[2].isLatest, true);
+  assert.ok(summary.totals.latestOpenBlockers >= 1);
+
+  const md = ProjectSummary.exportProjectSummaryMarkdown(summary);
+  assert.ok(md.includes('# Acta Ejecutiva de Proyecto: Documentación Corporativa 2026'));
+  assert.ok(md.includes('iteracion_3'));
+  assert.ok(md.includes('Puntos críticos abiertos en la última iteración'));
 });

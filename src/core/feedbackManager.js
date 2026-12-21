@@ -61,7 +61,7 @@ function buildFeedbackFilename(author, optionsOrDate) {
 function createManager(opts) {
   const options = opts || {};
   const storage = options.storage || null;
-  const storageKey = options.storageKey || 'comparador_feedback_draft_v2';
+  let storageKey = options.storageKey || 'comparador_feedback_draft_v2';
 
   const state = {
     author: (options.initialAuthor || '').trim(),
@@ -79,15 +79,123 @@ function createManager(opts) {
     if (!storage || typeof storage.setItem !== 'function') return;
     try {
       if (state.author) storage.setItem(AUTHOR_STORAGE_KEY, state.author);
+      if (!state.dirty) {
+        if (typeof storage.removeItem === 'function') {
+          storage.removeItem(storageKey);
+        }
+        return;
+      }
       storage.setItem(storageKey, JSON.stringify({
         comments: state.comments,
         reviewedPaths: Array.from(state.reviewedPaths),
         resolutions: state.resolutions,
         deletedIds: Array.from(state.deletedIds),
         dirty: state.dirty,
-        dirtyCount: state.dirtyCount
+        dirtyCount: state.dirtyCount,
+        savedAt: new Date().toISOString()
       }));
     } catch {}
+  }
+
+  function setStorageKey(nextKey) {
+    if (nextKey && typeof nextKey === 'string') {
+      storageKey = nextKey;
+    }
+  }
+
+  function peekDraft(key) {
+    if (!storage || typeof storage.getItem !== 'function') return null;
+    try {
+      const raw = storage.getItem(key || storageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.dirty || !(Number(parsed.dirtyCount) > 0)) return null;
+      return {
+        comments: Array.isArray(parsed.comments) ? parsed.comments : [],
+        reviewedPaths: Array.isArray(parsed.reviewedPaths) ? parsed.reviewedPaths : [],
+        resolutions: parsed.resolutions && typeof parsed.resolutions === 'object' ? parsed.resolutions : {},
+        deletedIds: Array.isArray(parsed.deletedIds) ? parsed.deletedIds : [],
+        dirty: true,
+        dirtyCount: Number(parsed.dirtyCount) || 1,
+        savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : ''
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function clearDraft(key) {
+    if (!storage || typeof storage.removeItem !== 'function') return;
+    try {
+      storage.removeItem(key || storageKey);
+    } catch {}
+  }
+
+  function applyDraft(draftObj) {
+    if (!draftObj || typeof draftObj !== 'object') return false;
+    const byId = Object.create(null);
+    for (let i = 0; i < state.comments.length; i++) {
+      byId[state.comments[i].id] = state.comments[i];
+    }
+    if (Array.isArray(draftObj.deletedIds)) {
+      for (let d = 0; d < draftObj.deletedIds.length; d++) {
+        if (typeof draftObj.deletedIds[d] === 'string') {
+          state.deletedIds.add(draftObj.deletedIds[d]);
+        }
+      }
+    }
+    if (Array.isArray(draftObj.comments)) {
+      for (let c = 0; c < draftObj.comments.length; c++) {
+        const inc = draftObj.comments[c];
+        if (!inc || !inc.id || typeof inc.text !== 'string') continue;
+        if (state.deletedIds.has(String(inc.id))) continue;
+        const existing = byId[inc.id];
+        if (!existing) {
+          byId[inc.id] = Object.assign({}, inc);
+          state.comments.push(byId[inc.id]);
+        } else if (String(inc.updatedAt || '') >= String(existing.updatedAt || '')) {
+          Object.assign(existing, inc);
+        }
+      }
+    }
+    if (state.deletedIds.size > 0) {
+      state.comments = state.comments.filter((c) => !state.deletedIds.has(c.id));
+    }
+    if (Array.isArray(draftObj.reviewedPaths)) {
+      const revName = state.author || 'Usuario actual';
+      for (let r = 0; r < draftObj.reviewedPaths.length; r++) {
+        const rp = draftObj.reviewedPaths[r];
+        if (typeof rp === 'string') {
+          state.reviewedPaths.add(rp);
+          if (!state.reviewedByPath[rp]) state.reviewedByPath[rp] = new Set();
+          state.reviewedByPath[rp].add(revName);
+        }
+      }
+    }
+    if (draftObj.resolutions && typeof draftObj.resolutions === 'object') {
+      Object.keys(draftObj.resolutions).forEach((cid) => {
+        const incRes = draftObj.resolutions[cid];
+        if (!incRes || typeof incRes !== 'object') return;
+        const curRes = state.resolutions[cid];
+        if (!curRes || String(incRes.at || '') >= String(curRes.at || '')) {
+          state.resolutions[cid] = incRes;
+        }
+      });
+    }
+    state.dirty = true;
+    state.dirtyCount = Math.max(1, Number(draftObj.dirtyCount) || 1);
+    persistDraft();
+    return true;
+  }
+
+  function getOpenBlockers() {
+    return state.comments
+      .filter((c) => !c.parentId && c.category === 'blocker' && !isCommentResolved(c.id))
+      .sort((a, b) => {
+        const fc = String(a.file || '').localeCompare(String(b.file || ''), 'es');
+        if (fc !== 0) return fc;
+        return (a.lineNumber || 0) - (b.lineNumber || 0);
+      });
   }
 
   function restoreDraft() {
@@ -283,7 +391,8 @@ function createManager(opts) {
     persistDraft();
   }
 
-  function clearAll() {
+  function clearAll(optsClear) {
+    const keepDraft = Boolean(optsClear && optsClear.keepDraft);
     state.comments = [];
     state.reviewedPaths = new Set();
     state.reviewedByPath = Object.create(null);
@@ -292,7 +401,7 @@ function createManager(opts) {
     state.dirty = false;
     state.dirtyCount = 0;
     state.loadedFiles = [];
-    persistDraft();
+    if (!keepDraft) persistDraft();
   }
 
   function getComments(filter) {
@@ -800,6 +909,11 @@ function createManager(opts) {
     markSaved,
     clearAll,
     restoreDraft,
+    setStorageKey,
+    peekDraft,
+    clearDraft,
+    applyDraft,
+    getOpenBlockers,
     getComments,
     getAuthors,
     getLoadedFiles: () => state.loadedFiles.slice(),

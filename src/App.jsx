@@ -29,6 +29,9 @@ import UnifiedDiffView from './components/UnifiedDiffView.jsx';
 import CommentThread from './components/CommentThread.jsx';
 import CommentsDrawer from './components/CommentsDrawer.jsx';
 import IterationModal from './components/IterationModal.jsx';
+import ApprovalGateModal from './components/ApprovalGateModal.jsx';
+import ProjectSummaryModal from './components/ProjectSummaryModal.jsx';
+import ProjectMetaModal from './components/ProjectMetaModal.jsx';
 import SnapshotModal from './components/SnapshotModal.jsx';
 import AuthorModal from './components/AuthorModal.jsx';
 import ContentSearchModal from './components/ContentSearchModal.jsx';
@@ -44,6 +47,37 @@ function getSafeStorage() {
   } catch {
     return null;
   }
+}
+
+const UI_PREFS_STORAGE_KEY = 'comparador_ui_prefs_v2';
+
+function loadUiPrefs(storage) {
+  const defaults = {
+    viewMode: 'visual',
+    fullContext: true,
+    ignoreWhitespace: false,
+    includeNonMd: false,
+    sidebarOpen: true
+  };
+  if (!storage || typeof storage.getItem !== 'function') return defaults;
+  try {
+    const raw = storage.getItem(UI_PREFS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      viewMode: ['visual', 'split', 'unified'].includes(parsed.viewMode) ? parsed.viewMode : defaults.viewMode,
+      fullContext: typeof parsed.fullContext === 'boolean' ? parsed.fullContext : defaults.fullContext,
+      ignoreWhitespace: typeof parsed.ignoreWhitespace === 'boolean' ? parsed.ignoreWhitespace : defaults.ignoreWhitespace,
+      includeNonMd: typeof parsed.includeNonMd === 'boolean' ? parsed.includeNonMd : defaults.includeNonMd,
+      sidebarOpen: typeof parsed.sidebarOpen === 'boolean' ? parsed.sidebarOpen : defaults.sidebarOpen
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function buildDraftKey(projectId, iterId) {
+  return `comparador_draft::${projectId || 'p'}::${iterId || 'i'}`;
 }
 
 function findAncestorWithClass(node, clsName, stopAt) {
@@ -173,15 +207,32 @@ export default function App() {
   const [selectedTargetId, setSelectedTargetId] = useState(null);
   const [includeBaseOpenThreads, setIncludeBaseOpenThreads] = useState(true);
 
-  // View & Filters
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [viewMode, setViewMode] = useState('visual'); // 'visual' | 'split' | 'unified'
-  const [fullContext, setFullContext] = useState(true);
-  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
-  const [includeNonMd, setIncludeNonMd] = useState(false);
+  // View & Filters (persisted preferences)
+  const initialPrefs = useMemo(() => loadUiPrefs(safeStorage), [safeStorage]);
+  const [sidebarOpen, setSidebarOpen] = useState(initialPrefs.sidebarOpen);
+  const [viewMode, setViewMode] = useState(initialPrefs.viewMode); // 'visual' | 'split' | 'unified'
+  const [fullContext, setFullContext] = useState(initialPrefs.fullContext);
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(initialPrefs.ignoreWhitespace);
+  const [includeNonMd, setIncludeNonMd] = useState(initialPrefs.includeNonMd);
   const [filterStatus, setFilterStatus] = useState('changed');
   const [searchQuery, setSearchQuery] = useState('');
   const [activePath, setActivePath] = useState(null);
+
+  useEffect(() => {
+    if (!safeStorage || typeof safeStorage.setItem !== 'function') return;
+    try {
+      safeStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify({
+        viewMode,
+        fullContext,
+        ignoreWhitespace,
+        includeNonMd,
+        sidebarOpen
+      }));
+    } catch {}
+  }, [safeStorage, viewMode, fullContext, ignoreWhitespace, includeNonMd, sidebarOpen]);
+
+  // Recoverable local draft for active (project, iteration)
+  const [pendingDraft, setPendingDraft] = useState(null);
 
   const [expandedHunks, setExpandedHunks] = useState(() => new Set());
   const [expandedThreads, setExpandedThreads] = useState(() => new Set());
@@ -201,6 +252,9 @@ export default function App() {
   const [authorModalOpen, setAuthorModalOpen] = useState(false);
   const pendingAuthorCbRef = useRef(null);
   const [iterationModalOpen, setIterationModalOpen] = useState(false);
+  const [approvalGateState, setApprovalGateState] = useState(null); // { iterId, meta, blockers }
+  const [projectSummaryId, setProjectSummaryId] = useState(null);
+  const [projectMetaModal, setProjectMetaModal] = useState(null); // { mode: 'edit'|'create', projectId }
   const [snapshotModalOpen, setSnapshotModalOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [summaryModalOpen, setSummaryModalOpen] = useState(false);
@@ -233,6 +287,8 @@ export default function App() {
       title: opts.title || 'Auto-refresco',
       message: opts.message || '',
       showCommentsAction: Boolean(opts.showCommentsAction),
+      actionLabel: opts.actionLabel || '',
+      onAction: typeof opts.onAction === 'function' ? opts.onAction : null,
       time
     };
     setAutoRefreshNotifs((prev) => [...prev.slice(-2), item]);
@@ -298,8 +354,12 @@ export default function App() {
   }, [feedbackMgr]);
 
   // Load feedback into FeedbackManager for the active (target, base, includeBaseOpenThreads) tuple
-  const loadIterationFeedback = useCallback((tgtIter, bsIter, inheritOpen) => {
-    feedbackMgr.clearAll();
+  const loadIterationFeedback = useCallback((projectId, tgtIter, bsIter, inheritOpen, isSnapshot) => {
+    const nextDraftKey = buildDraftKey(projectId, tgtIter && tgtIter.id);
+    const savedDraft = (!isSnapshot && tgtIter) ? feedbackMgr.peekDraft(nextDraftKey) : null;
+
+    feedbackMgr.clearAll({ keepDraft: true });
+    feedbackMgr.setStorageKey(nextDraftKey);
     if (tgtIter && tgtIter.feedbackJsonEntries && tgtIter.feedbackJsonEntries.length > 0) {
       feedbackMgr.importFeedbackPayloads(
         tgtIter.feedbackJsonEntries.map((e) => ({ filename: e.filename, data: e.rawText }))
@@ -311,6 +371,7 @@ export default function App() {
         bsIter.id
       );
     }
+    setPendingDraft(savedDraft ? { key: nextDraftKey, draft: savedDraft } : null);
     bumpFeedback();
   }, [feedbackMgr, bumpFeedback]);
 
@@ -367,6 +428,11 @@ export default function App() {
     [comparison, activePath]
   );
 
+  const activeFileEvolution = useMemo(
+    () => (activeProject && activeFile ? ProjectLoader.computeFileEvolution(activeProject, activeFile.path) : []),
+    [activeProject, activeFile]
+  );
+
   // Relocated comments for active file
   const { rootFileComments, relocMap, effectiveFileComments } = useMemo(() => {
     if (!activeFile) {
@@ -402,22 +468,36 @@ export default function App() {
 
     if (ws.rootDirHandle && proj && tgt) {
       try {
-        const jsonEntries = await ProjectLoader.readFeedbackFromIterationHandle(
-          ws.rootDirHandle,
-          proj.dirSegments,
-          tgt.id
-        );
-        // Update cached entries inside workspace project iteration
+        const [jsonEntries, scan] = await Promise.all([
+          ProjectLoader.readFeedbackFromIterationHandle(
+            ws.rootDirHandle,
+            proj.dirSegments,
+            tgt.id
+          ),
+          ProjectLoader.scanProjectUpdatesFromHandle(ws.rootDirHandle, proj)
+        ]);
+
+        // Update cached feedback entries + updated iteration.json + new iterations inside project
         setWorkspace((prev) => ({
           ...prev,
           projects: prev.projects.map((p) => {
             if (p.id !== proj.id) return p;
-            return {
-              ...p,
-              iterations: p.iterations.map((it) =>
-                it.id === tgt.id ? { ...it, feedbackJsonEntries: jsonEntries } : it
-              )
-            };
+            const metaPatchMap = Object.create(null);
+            scan.updatedMetas.forEach((u) => { metaPatchMap[u.id] = u.nextMeta; });
+            let nextIters = p.iterations.map((it) => {
+              let updated = it;
+              if (it.id === tgt.id) updated = { ...updated, feedbackJsonEntries: jsonEntries };
+              if (metaPatchMap[it.id]) updated = { ...updated, meta: metaPatchMap[it.id] };
+              return updated;
+            });
+            if (scan.newIterations.length > 0) {
+              const existingIds = new Set(nextIters.map((x) => x.id));
+              const added = scan.newIterations.filter((x) => !existingIds.has(x.id));
+              if (added.length > 0) {
+                nextIters = IterationModel.sortIterations(nextIters.concat(added));
+              }
+            }
+            return { ...p, iterations: nextIters };
           })
         }));
 
@@ -436,8 +516,42 @@ export default function App() {
             showCommentsAction: true,
             durationMs: opts.isAuto ? 9000 : 7500
           });
-        } else if (!opts.isAuto && !opts.silentIfNoChanges) {
-          showToast(`✓ Sin novedades en ${tgt.id}/feedback/ (${res.importedFiles} ficheros revisados).`);
+        }
+
+        if (scan.updatedMetas.length > 0) {
+          scan.updatedMetas.forEach((u) => {
+            const stInfo = IterationModel.getIterationStatusInfo(u.nextMeta.status);
+            showAutoRefreshNotification({
+              variant: 'info',
+              title: `🔄 Estado actualizado (${u.id})`,
+              message: `Ahora está en "${stInfo.icon} ${stInfo.label}"${u.nextMeta.updatedBy ? ` (por ${u.nextMeta.updatedBy})` : ''}.`,
+              durationMs: 7500
+            });
+          });
+        }
+
+        if (scan.newIterations.length > 0) {
+          const newest = scan.newIterations[scan.newIterations.length - 1];
+          showAutoRefreshNotification({
+            variant: 'update',
+            title: '✨ Nueva iteración detectada',
+            message: `Se encontró ${newest.id} (${newest.meta.title}) en disco.`,
+            actionLabel: `Abrir ${newest.id}`,
+            onAction: () => {
+              setSelectedBaseId(tgt.id);
+              setSelectedTargetId(newest.id);
+              setFilterStatus('changed');
+              setExpandedHunks(new Set());
+              setExpandedThreads(new Set());
+              setOpenComposer(null);
+              loadIterationFeedback(proj.id, newest, tgt, true, false);
+            },
+            durationMs: 14000
+          });
+        }
+
+        if (!res.hasChanges && scan.updatedMetas.length === 0 && scan.newIterations.length === 0 && !opts.isAuto && !opts.silentIfNoChanges) {
+          showToast(`✓ Sin novedades en ${tgt.id}/ (${res.importedFiles} JSON revisados).`);
         }
       } catch (e) {
         if (!opts.isAuto) {
@@ -542,7 +656,7 @@ export default function App() {
     setIncludeBaseOpenThreads(true);
     setScreen('workspace');
 
-    loadIterationFeedback(tgt, bs, true);
+    loadIterationFeedback(projectObj.id, tgt, bs, true, false);
   }, [confirmLeaveIfDirty, loadIterationFeedback]);
 
   // Load workspace from dropped/picked folder entries
@@ -621,7 +735,7 @@ export default function App() {
 
       const tgt = proj.iterations.find((it) => it.id === pair.targetId) || null;
       const bs = pair.baseId ? proj.iterations.find((it) => it.id === pair.baseId) || null : null;
-      loadIterationFeedback(tgt, bs, true);
+      loadIterationFeedback(proj.id, tgt, bs, true, true);
     } catch {
       showToast('Error al leer los datos incrustados del informe.');
     }
@@ -645,8 +759,8 @@ export default function App() {
     setEditingCommentId(null);
     setReplyingToId(null);
     setSelectionPopover(null);
-    loadIterationFeedback(tgt, bs, includeBaseOpenThreads);
-  }, [activeProject, selectedTargetId, confirmLeaveIfDirty, includeBaseOpenThreads, loadIterationFeedback]);
+    loadIterationFeedback(activeProject.id, tgt, bs, includeBaseOpenThreads, workspace.isSnapshotMode);
+  }, [activeProject, selectedTargetId, confirmLeaveIfDirty, includeBaseOpenThreads, workspace.isSnapshotMode, loadIterationFeedback]);
 
   const handleSelectBaseIteration = useCallback((nextBaseId) => {
     if (!activeProject || nextBaseId === selectedBaseId) return;
@@ -658,19 +772,19 @@ export default function App() {
     setSelectionPopover(null);
 
     if (!feedbackMgr.isDirty()) {
-      loadIterationFeedback(targetIteration, bs, includeBaseOpenThreads);
+      loadIterationFeedback(activeProject.id, targetIteration, bs, includeBaseOpenThreads, workspace.isSnapshotMode);
     }
-  }, [activeProject, selectedBaseId, feedbackMgr, targetIteration, includeBaseOpenThreads, loadIterationFeedback]);
+  }, [activeProject, selectedBaseId, feedbackMgr, targetIteration, includeBaseOpenThreads, workspace.isSnapshotMode, loadIterationFeedback]);
 
   const handleToggleInheritBaseThreads = useCallback(() => {
     if (!confirmLeaveIfDirty()) return;
     const next = !includeBaseOpenThreads;
     setIncludeBaseOpenThreads(next);
-    loadIterationFeedback(targetIteration, baseIteration, next);
-  }, [confirmLeaveIfDirty, includeBaseOpenThreads, targetIteration, baseIteration, loadIterationFeedback]);
+    loadIterationFeedback(activeProject ? activeProject.id : '', targetIteration, baseIteration, next, workspace.isSnapshotMode);
+  }, [confirmLeaveIfDirty, includeBaseOpenThreads, activeProject, targetIteration, baseIteration, workspace.isSnapshotMode, loadIterationFeedback]);
 
-  // Save iteration.json metadata
-  const handleSaveIterationMeta = useCallback((iterId, nextMetaRaw) => {
+  // Commit iteration.json metadata to state + disk
+  const commitIterationMeta = useCallback((iterId, nextMetaRaw) => {
     if (!activeProject) return;
     ensureAuthorName(async (authorName) => {
       const serialized = IterationModel.serializeIterationMeta(nextMetaRaw, authorName);
@@ -709,10 +823,101 @@ export default function App() {
     });
   }, [activeProject, workspace.rootDirHandle, ensureAuthorName, showToast]);
 
+  // Intercept transition to 'approved' when open blockers exist (Approval Gate)
+  const handleSaveIterationMeta = useCallback((iterId, nextMetaRaw) => {
+    if (!activeProject) return;
+    const targetIt = activeProject.iterations.find((it) => it.id === iterId);
+    const wasApproved = targetIt && targetIt.meta && targetIt.meta.status === 'approved';
+    if (nextMetaRaw.status === 'approved' && !wasApproved && iterId === selectedTargetId) {
+      const openBlockers = feedbackMgr.getOpenBlockers();
+      if (openBlockers.length > 0) {
+        setIterationModalOpen(false);
+        setApprovalGateState({ iterId, meta: nextMetaRaw, blockers: openBlockers });
+        return;
+      }
+    }
+    commitIterationMeta(iterId, nextMetaRaw);
+  }, [activeProject, selectedTargetId, feedbackMgr, commitIterationMeta]);
+
   const handleQuickStatusChange = useCallback((nextStatus) => {
     if (!targetIteration) return;
     handleSaveIterationMeta(targetIteration.id, { ...targetIteration.meta, status: nextStatus });
   }, [targetIteration, handleSaveIterationMeta]);
+
+  // Save/create project.json metadata (Item 3.10)
+  const handleProjectMetaSubmit = useCallback(({ name, slug, description }) => {
+    if (!projectMetaModal) return;
+    const mode = projectMetaModal.mode;
+
+    ensureAuthorName(async (authorName) => {
+      if (mode === 'create') {
+        if (!workspace.rootDirHandle) {
+          showToast('Necesitas abrir la carpeta con acceso directo (Edge/Chrome) para crear proyectos en disco.');
+          setProjectMetaModal(null);
+          return;
+        }
+        try {
+          const sampleProj = workspace.projects[0];
+          const wrapperSegments = sampleProj && sampleProj.dirSegments.length > 1
+            ? sampleProj.dirSegments.slice(0, -1)
+            : [];
+          const newProj = await ProjectLoader.createProjectInHandle(
+            workspace.rootDirHandle,
+            wrapperSegments,
+            { slug, name, description, author: authorName }
+          );
+          setWorkspace((prev) => ({
+            ...prev,
+            mode: prev.projects.length >= 1 ? 'multi-project' : prev.mode,
+            projects: [...prev.projects, newProj].sort((a, b) => a.name.localeCompare(b.name, 'es'))
+          }));
+          setProjectMetaModal(null);
+          showToast(`✨ Proyecto "${newProj.name}" creado en ${newProj.id}/.`);
+          openProject(newProj, null, true);
+        } catch (err) {
+          showToast(`No se pudo crear el proyecto: ${err.message}`);
+        }
+        return;
+      }
+
+      // Edit existing project.json
+      const targetProj = workspace.projects.find((p) => p.id === projectMetaModal.projectId);
+      if (!targetProj) {
+        setProjectMetaModal(null);
+        return;
+      }
+      const nextMeta = ProjectLoader.serializeProjectMeta({
+        ...(targetProj.meta || {}),
+        name,
+        description
+      }, authorName);
+      const jsonText = JSON.stringify(nextMeta, null, 2) + '\n';
+
+      setWorkspace((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === targetProj.id
+            ? { ...p, name: nextMeta.name, description: nextMeta.description, meta: nextMeta }
+            : p
+        )
+      }));
+      setProjectMetaModal(null);
+
+      if (workspace.rootDirHandle) {
+        try {
+          await ProjectLoader.writeProjectMetaToHandle(
+            workspace.rootDirHandle,
+            targetProj.dirSegments,
+            jsonText
+          );
+          showToast(`💾 Guardado ${targetProj.id}/project.json`);
+          return;
+        } catch {}
+      }
+      downloadTextFile('project.json', jsonText, 'application/json;charset=utf-8');
+      showToast(`Actualizado en memoria. Descargado project.json (copiar en ${targetProj.id}/).`);
+    });
+  }, [projectMetaModal, workspace.rootDirHandle, workspace.projects, ensureAuthorName, openProject, showToast]);
 
   // Save feedback JSON
   const handleSaveFeedback = useCallback(() => {
@@ -964,6 +1169,9 @@ export default function App() {
         setAuthorModalOpen(false);
         setAiExportModalOpen(false);
         setIterationModalOpen(false);
+        setApprovalGateState(null);
+        setProjectSummaryId(null);
+        setProjectMetaModal(null);
         setLightboxImage(null);
         setSelectionPopover(null);
       }
@@ -1289,12 +1497,18 @@ export default function App() {
   }
 
   if (screen === 'projects') {
+    const summaryProj = projectSummaryId ? workspace.projects.find((x) => x.id === projectSummaryId) || null : null;
+    const editingProj = projectMetaModal && projectMetaModal.projectId
+      ? workspace.projects.find((x) => x.id === projectMetaModal.projectId) || null
+      : null;
+
     return (
       <>
         <ProjectPickerView
           workspaceName={workspace.workspaceName}
           projects={workspace.projects}
           author={author}
+          hasDirHandle={Boolean(workspace.rootDirHandle)}
           onEditAuthor={() => setAuthorModalOpen(true)}
           onToggleTheme={toggleTheme}
           onChangeFolder={handleChangeFolder}
@@ -1302,6 +1516,9 @@ export default function App() {
             const p = workspace.projects.find((x) => x.id === projId);
             if (p) openProject(p, iterId, true);
           }}
+          onCreateProject={() => setProjectMetaModal({ mode: 'create', projectId: null })}
+          onEditProject={(projId) => setProjectMetaModal({ mode: 'edit', projectId: projId })}
+          onOpenProjectSummary={(projId) => setProjectSummaryId(projId)}
         />
         <AuthorModal
           open={authorModalOpen}
@@ -1319,6 +1536,28 @@ export default function App() {
             pendingAuthorCbRef.current = null;
             setAuthorModalOpen(false);
           }}
+        />
+        <ProjectSummaryModal
+          open={Boolean(summaryProj)}
+          project={summaryProj}
+          includeNonMd={includeNonMd}
+          isSnapshotMode={workspace.isSnapshotMode}
+          onClose={() => setProjectSummaryId(null)}
+          onSelectIteration={(iterId) => {
+            if (summaryProj) openProject(summaryProj, iterId, true);
+          }}
+          onEditProject={summaryProj ? () => {
+            setProjectSummaryId(null);
+            setProjectMetaModal({ mode: 'edit', projectId: summaryProj.id });
+          } : null}
+          onNotify={showToast}
+        />
+        <ProjectMetaModal
+          open={Boolean(projectMetaModal)}
+          mode={projectMetaModal ? projectMetaModal.mode : 'edit'}
+          initialProject={editingProj}
+          onClose={() => setProjectMetaModal(null)}
+          onSubmit={handleProjectMetaSubmit}
         />
         <ToastStack toasts={toasts} />
       </>
@@ -1404,6 +1643,7 @@ export default function App() {
           onSelectBase={handleSelectBaseIteration}
           onQuickStatusChange={handleQuickStatusChange}
           onOpenIterationModal={() => setIterationModalOpen(true)}
+          onOpenProjectSummary={() => setProjectSummaryId(activeProject.id)}
           canInheritBaseThreads={Boolean(baseIteration && baseOpenThreadsCount > 0)}
           includeBaseOpenThreads={includeBaseOpenThreads}
           baseOpenThreadsCount={baseOpenThreadsCount}
@@ -1459,6 +1699,10 @@ export default function App() {
             <FileHeader
               file={activeFile}
               reviewed={feedbackMgr.isReviewed(activeFile.path)}
+              fileEvolution={activeFileEvolution}
+              selectedBaseId={selectedBaseId}
+              selectedTargetId={selectedTargetId}
+              onSelectIteration={handleSelectTargetIteration}
               onToggleReviewed={(checked) => {
                 feedbackMgr.toggleReviewed(activeFile.path, checked);
                 bumpFeedback();
@@ -1477,6 +1721,38 @@ export default function App() {
             onMouseUp={handleVisualMouseUp}
             onScroll={() => setSelectionPopover(null)}
           >
+            {pendingDraft && (
+              <div className="draft-recovery-banner" role="status">
+                <span>
+                  📝 Tienes un borrador local sin guardar ({pendingDraft.draft.dirtyCount} cambio(s)
+                  {pendingDraft.draft.savedAt ? ` · ${pendingDraft.draft.savedAt.slice(0, 16).replace('T', ' ')}` : ''}).
+                </span>
+                <div className="draft-recovery-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      feedbackMgr.applyDraft(pendingDraft.draft);
+                      setPendingDraft(null);
+                      bumpFeedback();
+                      showToast('Borrador local restaurado.');
+                    }}
+                  >
+                    Restaurar borrador
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      feedbackMgr.clearDraft(pendingDraft.key);
+                      setPendingDraft(null);
+                    }}
+                  >
+                    Descartar
+                  </button>
+                </div>
+              </div>
+            )}
             {!activeFile ? (
               <div className="empty-state">
                 Selecciona un archivo de la izquierda para ver los cambios.
@@ -1709,6 +1985,57 @@ export default function App() {
         onClose={() => setIterationModalOpen(false)}
         onSaveMeta={handleSaveIterationMeta}
         onSelectIteration={handleSelectTargetIteration}
+      />
+
+      <ApprovalGateModal
+        open={Boolean(approvalGateState)}
+        iterationTitle={targetIteration ? targetIteration.meta.title : ''}
+        blockers={approvalGateState ? approvalGateState.blockers : []}
+        onClose={() => setApprovalGateState(null)}
+        onReviewBlockers={() => {
+          setApprovalGateState(null);
+          setFilterStatus('has_blockers');
+          setDrawerOpen(true);
+          setCommentCategoryFilter('blocker');
+          setOnlyPendingComments(true);
+        }}
+        onJumpToBlocker={(blocker) => {
+          setApprovalGateState(null);
+          const targetF = comparison ? comparison.files.find((f) => f.path === blocker.file) : null;
+          const reloc = targetF ? CommentRelocator.relocateCommentForFile(blocker, targetF) : null;
+          handleJumpToComment(blocker, reloc ? reloc.side : blocker.side, reloc ? reloc.lineNumber : blocker.lineNumber, reloc);
+        }}
+        onForceApprove={() => {
+          if (!approvalGateState) return;
+          const { iterId, meta } = approvalGateState;
+          setApprovalGateState(null);
+          commitIterationMeta(iterId, meta);
+        }}
+      />
+
+      <ProjectSummaryModal
+        open={Boolean(projectSummaryId)}
+        project={workspace.projects.find((x) => x.id === projectSummaryId) || activeProject}
+        includeNonMd={includeNonMd}
+        isSnapshotMode={workspace.isSnapshotMode}
+        onClose={() => setProjectSummaryId(null)}
+        onSelectIteration={handleSelectTargetIteration}
+        onEditProject={() => {
+          const targetId = projectSummaryId || (activeProject && activeProject.id);
+          setProjectSummaryId(null);
+          if (targetId) setProjectMetaModal({ mode: 'edit', projectId: targetId });
+        }}
+        onNotify={showToast}
+      />
+
+      <ProjectMetaModal
+        open={Boolean(projectMetaModal)}
+        mode={projectMetaModal ? projectMetaModal.mode : 'edit'}
+        initialProject={projectMetaModal && projectMetaModal.projectId
+          ? workspace.projects.find((x) => x.id === projectMetaModal.projectId) || activeProject
+          : activeProject}
+        onClose={() => setProjectMetaModal(null)}
+        onSubmit={handleProjectMetaSubmit}
       />
 
       <SnapshotModal

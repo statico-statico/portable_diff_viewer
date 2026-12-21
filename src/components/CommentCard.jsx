@@ -171,6 +171,22 @@ export default function CommentCard({
       ) : (
         <>
           <div className="comment-body">{comment.text}</div>
+          {comment.inheritedFrom && !isResolved && relocInfo && (relocInfo.status === 'fuzzy' || relocInfo.status === 'projected' || relocInfo.status === 'on_deleted') && (
+            <div className={`verify-hint-banner${relocInfo.status === 'on_deleted' ? ' is-deleted' : ''}`}>
+              <span>
+                {relocInfo.status === 'on_deleted'
+                  ? '🗑️ Línea eliminada en esta iteración — verifica si procede resolver.'
+                  : '✨ Texto actualizado en esta iteración — listo para verificar.'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-success"
+                onClick={() => onToggleResolve(comment.id, 'resolved')}
+              >
+                ✓ Marcar resuelto
+              </button>
+            </div>
+          )}
           {comment.suggestion && comment.suggestion.proposedText && (
             <SuggestionBox suggestion={comment.suggestion} onNotify={onNotify} />
           )}
