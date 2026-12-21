@@ -5,7 +5,10 @@ export default function AutoRefreshNotifications({ items, onDismiss, onOpenComme
   return (
     <div className="auto-refresh-notifications" aria-live="polite">
       {items.map((n) => (
-        <div key={n.id} className={`ar-notif-card${n.variant === 'update' ? ' is-update' : ''}`}>
+        <div
+          key={n.id}
+          className={`ar-notif-card${n.variant === 'update' ? ' is-update' : n.variant === 'warning' ? ' is-warning' : ''}`}
+        >
           <div className="ar-notif-head">
             <span className="ar-notif-title">{n.title}</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

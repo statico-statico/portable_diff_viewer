@@ -185,6 +185,23 @@ function VisualBlock({
           if (!img) return;
           e.preventDefault();
           e.stopPropagation();
+          const diffGrid = img.closest('.md-img-diff-grid');
+          if (diffGrid) {
+            const beforeImg = diffGrid.querySelector('.is-before img.md-inline-img');
+            const afterImg = diffGrid.querySelector('.is-after img.md-inline-img');
+            const beforeLabel = diffGrid.querySelector('.is-before .md-img-diff-label')?.textContent?.trim() || 'Base';
+            const afterLabel = diffGrid.querySelector('.is-after .md-img-diff-label')?.textContent?.trim() || 'Actual';
+            onImageClick({
+              src: img.src,
+              alt: img.alt || '',
+              caption: img.getAttribute('data-img-path') || img.alt || 'Vista previa de imagen',
+              beforeSrc: beforeImg ? beforeImg.src : null,
+              afterSrc: afterImg ? afterImg.src : null,
+              beforeLabel,
+              afterLabel
+            });
+            return;
+          }
           onImageClick({
             src: img.src,
             alt: img.alt || '',

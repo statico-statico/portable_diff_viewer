@@ -17,6 +17,7 @@ const CORP_DIR = path.join(ROOT_DIR, 'proyectos', 'documentacion-corporativa');
 
 function findBrowserExecutable() {
   const candidates = [
+    process.env.CHROME_PATH,
     path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
     path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
     path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
@@ -24,7 +25,13 @@ function findBrowserExecutable() {
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser'
   ];
-  return candidates.find((p) => p && fs.existsSync(p)) || null;
+  const found = candidates.find((p) => p && fs.existsSync(p));
+  if (found) return found;
+  try {
+    const pwPath = chromium.executablePath();
+    if (pwPath && fs.existsSync(pwPath)) return pwPath;
+  } catch {}
+  return null;
 }
 
 function walkDisk(dir, prefix) {
@@ -168,6 +175,28 @@ test('E2E Browser: comparador.html landing, snapshot v2.0, TOC, evolución, veri
       await page.keyboard.press('Escape');
       await page.click('button:has-text("Comentarios")');
 
+      // Keyboard Shortcuts modal via '?' key
+      await page.keyboard.press('?');
+      await page.waitForSelector('.shortcuts-modal');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.shortcuts-modal'), null, { timeout: 3000 });
+
+      // Open comment navigation buttons (💬↓ / 💬↑)
+      await page.click('button:has-text("💬↓")');
+      await page.click('button:has-text("💬↑")');
+
+      // Interactive Image Comparator (slider / curtain & onion modes)
+      await page.locator('.md-img-diff-grid img.md-inline-img').first().click();
+      await page.waitForSelector('.img-compare-stage');
+      assert.equal(await page.inputValue('.img-compare-range'), '50');
+      await page.locator('.img-compare-range').fill('75');
+      const clipStyle = await page.locator('.img-compare-before-clip').getAttribute('style');
+      assert.ok(clipStyle && clipStyle.includes('25%'), `clipPath esperado con 25%, recibido: ${clipStyle}`);
+      await page.click('.img-compare-modal button:has-text("Superposición")');
+      await page.waitForSelector('.img-compare-opacity-range');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.img-compare-stage'), null, { timeout: 3000 });
+
       // Switch to Split and Unified views
       await page.click('.segmented button:has-text("Lado a lado")');
       await page.waitForSelector('table.diff-table');
@@ -221,6 +250,44 @@ test('E2E Browser: comparador.html landing, snapshot v2.0, TOC, evolución, veri
 
       assert.deepEqual(errors, []);
       await page.close();
+    });
+
+    // 4. Quick modes (1 file / 2 files) & Ctrl+S download shortcut
+    await t.test('Modos rápidos (1 archivo / 2 archivos) y atajo Ctrl+S', async () => {
+      const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+
+      await page.goto(pathToFileURL(HTML_PATH).href, { waitUntil: 'load' });
+      await page.waitForSelector('.landing-view');
+
+      await page.fill('input[placeholder="Ej: Ana Gómez"]', 'QA Bot');
+
+      // 1-file quick draft mode
+      await page.locator('#input-single-file').setInputFiles(path.join(CORP_DIR, 'iteracion_3', 'politica-vacaciones.md'));
+      await page.waitForSelector('.workspace-view');
+      await page.waitForSelector('.pill-base');
+
+      // Ctrl+S shortcut triggers feedback JSON download
+      const downloadPromise = page.waitForEvent('download');
+      await page.keyboard.press('Control+s');
+      const download = await downloadPromise;
+      assert.match(download.suggestedFilename(), /feedback_qa_bot\.json$/i);
+
+      // Return to landing and test 2-file quick comparison mode
+      await page.click('button:has-text("Cambiar")');
+      await page.waitForSelector('.landing-view');
+      await page.click('button:has-text("Comparar 2 archivos")');
+      await page.locator('#input-two-before').setInputFiles(path.join(CORP_DIR, 'iteracion_1', 'politica-vacaciones.md'));
+      await page.locator('#input-two-after').setInputFiles(path.join(CORP_DIR, 'iteracion_2', 'politica-vacaciones.md'));
+      await page.click('.two-files-panel button:has-text("Comparar")');
+      await page.waitForSelector('.workspace-view');
+      await page.waitForSelector('.pill-mod');
+
+      assert.deepEqual(errors, []);
+      await context.close();
     });
   } finally {
     await browser.close();

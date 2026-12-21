@@ -13,6 +13,7 @@ import { FeedbackManager } from '../src/core/feedbackManager.js';
 import { CommentRelocator } from '../src/core/commentRelocator.js';
 import { SnapshotExporter } from '../src/core/snapshotExporter.js';
 import { AutoRefreshController } from '../src/core/autoRefreshController.js';
+import { SHORTCUTS_LIST } from '../src/hooks/useKeyboardShortcuts.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -735,4 +736,25 @@ test('Flujo IA 9c063f6: procedencia origin/round, exportUnifiedDiff y exportCrit
   );
   assert.ok(critic.includes('{~~Validación semanal.~>Validación diaria.~~}'));
   assert.ok(critic.includes('{>>Elena Torres [SUGERENCIA]:'));
+});
+
+test('UX & Hooks: SHORTCUTS_LIST completo y pista de comparador interactivo en imágenes modificadas', () => {
+  const flatKeys = SHORTCUTS_LIST.flatMap((g) => g.items.map((it) => it.keys));
+  assert.ok(flatKeys.some((k) => k.includes('Ctrl / ⌘ + S')));
+  assert.ok(flatKeys.some((k) => k.includes('Alt + Shift + ↑')));
+  assert.ok(flatKeys.includes('?'));
+  assert.ok(flatKeys.includes('Esc'));
+
+  const md = '![Flujo](img/flujo.png)\n';
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(md, md, {
+    docPath: 'politica.md',
+    beforeAssets: { 'img/flujo.png': 'data:image/png;base64,AAA=' },
+    afterAssets: { 'img/flujo.png': 'data:image/png;base64,BBB=' },
+    beforeLabel: 'iteracion_2',
+    afterLabel: 'iteracion_3'
+  });
+  const imgBlk = blocks.find((b) => b.status === 'modified');
+  assert.ok(imgBlk, 'Debe detectar imagen modificada entre iteraciones');
+  assert.ok(imgBlk.html.includes('md-img-diff-grid'));
+  assert.ok(imgBlk.html.includes('md-img-diff-hint'));
 });

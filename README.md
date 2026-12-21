@@ -88,6 +88,13 @@ Consulta [.github/skills/markdown-review-round/SKILL.md](.github/skills/markdown
   - Formatos adicionales en **Exportar para IA**: **Unified Diff (`.diff`)** y **CriticMarkup (`.critic.md`)**.
   - Subcomando CLI **`apply-suggestions`** (aplicación determinista de sugerencias literales con `--dry-run` y `--include-base-open`).
   - Servidor MCP local sin dependencias: `.github/skills/markdown-review-round/scripts/review_round_mcp.py`.
+- **Guardado resiliente, atajos y comparador de imágenes:**
+  - Atajo **`Ctrl / ⌘ + S`** para guardar feedback y botón **`↻ Reintentar`** (más notificación de alerta) cuando falla la escritura en `feedback/`.
+  - Modal de atajos de teclado (**`?`** / botón `⌨️`) con todos los atajos de navegación, guardado y búsqueda.
+  - **Comparador interactivo de imágenes** al hacer clic sobre diagramas modificados: modos **Cortina (slider)**, **Superposición (opacidad)** y **Lado a lado**.
+- **Arquitectura modular y CI:**
+  - Lógica de [src/App.jsx](src/App.jsx) extraída en hooks (`src/hooks/useWorkspaceLoader.js`, `useFeedbackPersistence.js`, `useAutoRefresh.js`, `useKeyboardShortcuts.js`).
+  - Pipeline de integración continua en `.github/workflows/ci.yml` ejecutando `npm run build` y `npm run test:all` (Node + Python + Playwright Chromium E2E).
 
 ---
 

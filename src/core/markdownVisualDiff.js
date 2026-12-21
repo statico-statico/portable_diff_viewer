@@ -888,6 +888,7 @@ function renderImageDiffGrid(oldBlk, newBlk, renderCtx) {
   return `<div class="md-img-diff-grid">` +
     `<div class="md-img-diff-col is-before"><div class="md-img-diff-label">${escapeHtml(beforeLbl)}</div>${renderSingleBlock(oldBlk, '', ctxBefore)}</div>` +
     `<div class="md-img-diff-col is-after"><div class="md-img-diff-label">${escapeHtml(afterLbl)}</div>${renderSingleBlock(newBlk, '', ctxAfter)}</div>` +
+    `<div class="md-img-diff-hint">🔍 Haz clic en la imagen para abrir el comparador interactivo (cortina / opacidad)</div>` +
   `</div>`;
 }
 

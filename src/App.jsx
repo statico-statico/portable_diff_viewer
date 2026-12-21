@@ -6,8 +6,6 @@ import { IterationModel } from './core/iterationModel.js';
 import { ProjectLoader } from './core/projectLoader.js';
 import { FeedbackManager } from './core/feedbackManager.js';
 import { CommentRelocator } from './core/commentRelocator.js';
-import { SnapshotExporter } from './core/snapshotExporter.js';
-import { AutoRefreshController } from './core/autoRefreshController.js';
 import {
   commentsForLine,
   commentsForUnifiedOp,
@@ -16,6 +14,11 @@ import {
   mapCommentsToBlocks,
   threadKeyForTarget
 } from './utils/uiHelpers.js';
+
+import { useAutoRefresh } from './hooks/useAutoRefresh.js';
+import { useWorkspaceLoader } from './hooks/useWorkspaceLoader.js';
+import { useFeedbackPersistence } from './hooks/useFeedbackPersistence.js';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts.js';
 
 import LandingView from './components/LandingView.jsx';
 import ProjectPickerView from './components/ProjectPickerView.jsx';
@@ -38,6 +41,7 @@ import ContentSearchModal from './components/ContentSearchModal.jsx';
 import StatusSummaryModal from './components/StatusSummaryModal.jsx';
 import AiExportModal from './components/AiExportModal.jsx';
 import ImageLightboxModal from './components/ImageLightboxModal.jsx';
+import KeyboardShortcutsModal from './components/KeyboardShortcutsModal.jsx';
 import ToastStack from './components/ToastStack.jsx';
 import AutoRefreshNotifications from './components/AutoRefreshNotifications.jsx';
 
@@ -74,10 +78,6 @@ function loadUiPrefs(storage) {
   } catch {
     return defaults;
   }
-}
-
-function buildDraftKey(projectId, iterId) {
-  return `comparador_draft::${projectId || 'p'}::${iterId || 'i'}`;
 }
 
 function findAncestorWithClass(node, clsName, stopAt) {
@@ -135,23 +135,6 @@ function resolveSelectionLineNumber(fileObj, side, startLine, endLine, selectedT
   return startLine;
 }
 
-function formatFeedbackChangeSummary(res) {
-  const parts = [];
-  if (res.addedComments > 0) parts.push(`+${res.addedComments} nuevos`);
-  if (res.updatedComments > 0) parts.push(`${res.updatedComments} editados`);
-  if (res.updatedResolutions > 0) parts.push(`${res.updatedResolutions} resoluciones`);
-  if (res.removedComments > 0) parts.push(`${res.removedComments} eliminados`);
-  if (res.updatedReviews > 0) parts.push(`${res.updatedReviews} revisados`);
-  return parts.join(', ');
-}
-
-function countOpenThreadsInEntries(entries) {
-  if (!entries || entries.length === 0) return 0;
-  const tmp = FeedbackManager.createManager({ initialAuthor: '' });
-  tmp.importFeedbackPayloads(entries.map((it) => ({ filename: it.filename, data: it.rawText })));
-  return tmp.getComments({ onlyRoot: true, resolution: 'open' }).length;
-}
-
 export default function App() {
   const safeStorage = useMemo(() => getSafeStorage(), []);
 
@@ -190,23 +173,6 @@ export default function App() {
   }, [theme, safeStorage]);
   const toggleTheme = useCallback(() => setTheme((t) => (t === 'dark' ? 'light' : 'dark')), []);
 
-  // Screen & Workspace State
-  const [screen, setScreen] = useState('landing'); // 'landing' | 'projects' | 'workspace'
-  const [workspace, setWorkspace] = useState({
-    mode: 'single-project',
-    workspaceName: '',
-    projects: [],
-    rootDirHandle: null,
-    isSnapshotMode: false,
-    reportMeta: null,
-    snapshotGeneratedAt: ''
-  });
-
-  const [activeProjectId, setActiveProjectId] = useState(null);
-  const [selectedBaseId, setSelectedBaseId] = useState(null);
-  const [selectedTargetId, setSelectedTargetId] = useState(null);
-  const [includeBaseOpenThreads, setIncludeBaseOpenThreads] = useState(true);
-
   // View & Filters (persisted preferences)
   const initialPrefs = useMemo(() => loadUiPrefs(safeStorage), [safeStorage]);
   const [sidebarOpen, setSidebarOpen] = useState(initialPrefs.sidebarOpen);
@@ -231,9 +197,6 @@ export default function App() {
       }));
     } catch {}
   }, [safeStorage, viewMode, fullContext, ignoreWhitespace, includeNonMd, sidebarOpen]);
-
-  // Recoverable local draft for active (project, iteration)
-  const [pendingDraft, setPendingDraft] = useState(null);
 
   const [expandedHunks, setExpandedHunks] = useState(() => new Set());
   const [expandedThreads, setExpandedThreads] = useState(() => new Set());
@@ -260,10 +223,9 @@ export default function App() {
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [aiExportModalOpen, setAiExportModalOpen] = useState(false);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [lightboxImage, setLightboxImage] = useState(null);
-
-  // Selection popover (Visual Markdown)
-  const [selectionPopover, setSelectionPopover] = useState(null); // { top, left, target }
+  const [selectionPopover, setSelectionPopover] = useState(null);
 
   // Notifications
   const [toasts, setToasts] = useState([]);
@@ -306,32 +268,117 @@ export default function App() {
   const importFilesInputRef = useRef(null);
   const activeChangeIdxRef = useRef(-1);
   const activeCommentIdxRef = useRef(-1);
-
-  // Derived active project & iterations
-  const activeProject = useMemo(
-    () => workspace.projects.find((p) => p.id === activeProjectId) || null,
-    [workspace.projects, activeProjectId]
-  );
-
-  const targetIteration = useMemo(
-    () => (activeProject ? activeProject.iterations.find((it) => it.id === selectedTargetId) || null : null),
-    [activeProject, selectedTargetId]
-  );
-
-  const baseIteration = useMemo(
-    () => (activeProject && selectedBaseId ? activeProject.iterations.find((it) => it.id === selectedBaseId) || null : null),
-    [activeProject, selectedBaseId]
-  );
-
-  const baselineOnly = Boolean(targetIteration && !baseIteration);
-
-  const baseOpenThreadsCount = useMemo(
-    () => (baseIteration ? countOpenThreadsInEntries(baseIteration.feedbackJsonEntries) : 0),
-    [baseIteration]
-  );
-
-  // Keep refs for auto-refresh callback
+  const persistenceRef = useRef({});
+  const autoRefreshCtrlRefBridge = useRef(null);
   const liveStateRef = useRef({});
+
+  const ensureAuthorName = useCallback((cb) => {
+    const current = feedbackMgr.getAuthor();
+    if (current) {
+      cb(current);
+      return;
+    }
+    pendingAuthorCbRef.current = cb;
+    setAuthorModalOpen(true);
+  }, [feedbackMgr]);
+
+  const onResetViewState = useCallback(({ filterStatus: nextFilter, clearThreads, clearEditors }) => {
+    if (nextFilter) setFilterStatus(nextFilter);
+    setExpandedHunks(new Set());
+    if (clearThreads) setExpandedThreads(new Set());
+    setOpenComposer(null);
+    if (clearEditors) {
+      setEditingCommentId(null);
+      setReplyingToId(null);
+    }
+    setSelectionPopover(null);
+  }, []);
+
+  const wsLoader = useWorkspaceLoader({
+    feedbackMgr,
+    bumpFeedback,
+    persistenceRef,
+    autoRefreshCtrlRef: autoRefreshCtrlRefBridge,
+    showToast,
+    showAutoRefreshNotification,
+    onResetViewState
+  });
+
+  const {
+    screen,
+    workspace,
+    setWorkspace,
+    selectedBaseId,
+    setSelectedBaseId,
+    selectedTargetId,
+    setSelectedTargetId,
+    includeBaseOpenThreads,
+    activeProject,
+    targetIteration,
+    baseIteration,
+    baselineOnly,
+    baseOpenThreadsCount,
+    openProject,
+    handleWorkspaceLoaded,
+    handleVirtualWorkspaceLoaded,
+    handleSelectTargetIteration,
+    handleSelectBaseIteration,
+    handleToggleInheritBaseThreads,
+    handleChangeFolder,
+    handleBackToProjects
+  } = wsLoader;
+
+  const comparison = useMemo(() => {
+    if (!targetIteration) return null;
+    return ProjectLoader.computeComparison(
+      baseIteration ? baseIteration.textMap : {},
+      targetIteration.textMap,
+      { includeNonMd, ignoreWhitespace, baselineOnly }
+    );
+  }, [baseIteration, targetIteration, includeNonMd, ignoreWhitespace, baselineOnly]);
+
+  const handleOpenNewIterationFromNotif = useCallback((projectId, prevIter, newestIter) => {
+    setSelectedBaseId(prevIter.id);
+    setSelectedTargetId(newestIter.id);
+    onResetViewState({ filterStatus: 'changed', clearThreads: true, clearEditors: false });
+    if (persistenceRef.current.loadIterationFeedback) {
+      persistenceRef.current.loadIterationFeedback(projectId, newestIter, prevIter, true, false);
+    }
+  }, [setSelectedBaseId, setSelectedTargetId, onResetViewState]);
+
+  const persistence = useFeedbackPersistence({
+    feedbackMgr,
+    bumpFeedback,
+    workspace,
+    setWorkspace,
+    activeProject,
+    targetIteration,
+    selectedBaseId,
+    selectedTargetId,
+    comparison,
+    exportAllAuthors,
+    ensureAuthorName,
+    liveStateRef,
+    importFilesInputRef,
+    onOpenNewIteration: handleOpenNewIterationFromNotif,
+    onCloseSnapshotModal: () => setSnapshotModalOpen(false),
+    showToast,
+    showAutoRefreshNotification
+  });
+
+  persistenceRef.current = persistence;
+
+  const {
+    pendingDraft,
+    setPendingDraft,
+    lastSaveError,
+    refreshFeedbackFromDisk,
+    handleSaveFeedback,
+    commitIterationMeta,
+    handleImportJsonInput,
+    handleConfirmSnapshot
+  } = persistence;
+
   liveStateRef.current = {
     screen,
     workspace,
@@ -344,48 +391,21 @@ export default function App() {
     replyingToId
   };
 
-  // Helper: ensure author name before mutation
-  const ensureAuthorName = useCallback((cb) => {
-    const current = feedbackMgr.getAuthor();
-    if (current) {
-      cb(current);
-      return;
-    }
-    pendingAuthorCbRef.current = cb;
-    setAuthorModalOpen(true);
-  }, [feedbackMgr]);
+  const autoRefresh = useAutoRefresh({
+    safeStorage,
+    canRun: () => {
+      const s = liveStateRef.current;
+      return Boolean(s.screen === 'workspace' && s.workspace.rootDirHandle && !s.workspace.isSnapshotMode && s.targetIteration);
+    },
+    onTick: () => refreshFeedbackFromDisk({ isAuto: true, silentIfNoChanges: true }),
+    screen,
+    rootDirHandle: workspace.rootDirHandle,
+    isSnapshotMode: workspace.isSnapshotMode,
+    selectedTargetId,
+    showAutoRefreshNotification
+  });
 
-  // Load feedback into FeedbackManager for the active (target, base, includeBaseOpenThreads) tuple
-  const loadIterationFeedback = useCallback((projectId, tgtIter, bsIter, inheritOpen, isSnapshot) => {
-    const nextDraftKey = buildDraftKey(projectId, tgtIter && tgtIter.id);
-    const savedDraft = (!isSnapshot && tgtIter) ? feedbackMgr.peekDraft(nextDraftKey) : null;
-
-    feedbackMgr.clearAll({ keepDraft: true });
-    feedbackMgr.setStorageKey(nextDraftKey);
-    if (tgtIter && tgtIter.feedbackJsonEntries && tgtIter.feedbackJsonEntries.length > 0) {
-      feedbackMgr.importFeedbackPayloads(
-        tgtIter.feedbackJsonEntries.map((e) => ({ filename: e.filename, data: e.rawText }))
-      );
-    }
-    if (inheritOpen && bsIter && bsIter.feedbackJsonEntries && bsIter.feedbackJsonEntries.length > 0) {
-      feedbackMgr.importInheritedBasePayloads(
-        bsIter.feedbackJsonEntries.map((e) => ({ filename: e.filename, data: e.rawText })),
-        bsIter.id
-      );
-    }
-    setPendingDraft(savedDraft ? { key: nextDraftKey, draft: savedDraft } : null);
-    bumpFeedback();
-  }, [feedbackMgr, bumpFeedback]);
-
-  // Compute comparison whenever active iterations or options change
-  const comparison = useMemo(() => {
-    if (!targetIteration) return null;
-    return ProjectLoader.computeComparison(
-      baseIteration ? baseIteration.textMap : {},
-      targetIteration.textMap,
-      { includeNonMd, ignoreWhitespace, baselineOnly }
-    );
-  }, [baseIteration, targetIteration, includeNonMd, ignoreWhitespace, baselineOnly]);
+  autoRefreshCtrlRefBridge.current = autoRefresh.autoRefreshCtrlRef.current;
 
   // Auto-select valid active file when comparison changes
   useEffect(() => {
@@ -437,11 +457,8 @@ export default function App() {
     [activeProject, activeFile]
   );
 
-  // Relocated comments for active file (including oldPath when renamed)
-  const { rootFileComments, relocMap, effectiveFileComments } = useMemo(() => {
-    if (!activeFile) {
-      return { rootFileComments: [], relocMap: {}, effectiveFileComments: [] };
-    }
+  const { relocMap, effectiveFileComments } = useMemo(() => {
+    if (!activeFile) return { relocMap: {}, effectiveFileComments: [] };
     const roots = feedbackMgr.getComments({ onlyRoot: true }).filter(
       (c) => c.file === activeFile.path || (activeFile.oldPath && c.file === activeFile.oldPath)
     );
@@ -451,385 +468,10 @@ export default function App() {
       if (!r || c.scope === 'file') return c;
       return { ...c, side: r.side, lineNumber: r.lineNumber, _relocStatus: r.status };
     });
-    return { rootFileComments: roots, relocMap: rMap, effectiveFileComments: eff };
+    return { relocMap: rMap, effectiveFileComments: eff };
   }, [activeFile, feedbackMgr, feedbackVersion]);
 
-  // Auto-refresh controller
-  const autoRefreshCtrlRef = useRef(null);
-  const [autoRefreshState, setAutoRefreshState] = useState({
-    enabled: true,
-    intervalSec: AutoRefreshController.DEFAULT_INTERVAL_SEC,
-    running: false,
-    inFlight: false,
-    paused: false,
-    available: false
-  });
-  const [autoRefreshSecInput, setAutoRefreshSecInput] = useState(
-    String(AutoRefreshController.DEFAULT_INTERVAL_SEC)
-  );
-
-  const refreshFeedbackFromDisk = useCallback(async (opts = {}) => {
-    const { workspace: ws, activeProject: proj, targetIteration: tgt } = liveStateRef.current;
-    if (opts.isAuto && (!ws.rootDirHandle || ws.isSnapshotMode || !proj || !tgt)) return;
-
-    if (ws.rootDirHandle && proj && tgt) {
-      try {
-        const [jsonEntries, scan] = await Promise.all([
-          ProjectLoader.readFeedbackFromIterationHandle(
-            ws.rootDirHandle,
-            proj.dirSegments,
-            tgt.id
-          ),
-          ProjectLoader.scanProjectUpdatesFromHandle(ws.rootDirHandle, proj)
-        ]);
-
-        // Update cached feedback entries + updated iteration.json + new iterations inside project
-        setWorkspace((prev) => ({
-          ...prev,
-          projects: prev.projects.map((p) => {
-            if (p.id !== proj.id) return p;
-            const metaPatchMap = Object.create(null);
-            scan.updatedMetas.forEach((u) => { metaPatchMap[u.id] = u.nextMeta; });
-            let nextIters = p.iterations.map((it) => {
-              let updated = it;
-              if (it.id === tgt.id) updated = { ...updated, feedbackJsonEntries: jsonEntries };
-              if (metaPatchMap[it.id]) updated = { ...updated, meta: metaPatchMap[it.id] };
-              return updated;
-            });
-            if (scan.newIterations.length > 0) {
-              const existingIds = new Set(nextIters.map((x) => x.id));
-              const added = scan.newIterations.filter((x) => !existingIds.has(x.id));
-              if (added.length > 0) {
-                nextIters = IterationModel.sortIterations(nextIters.concat(added));
-              }
-            }
-            return { ...p, iterations: nextIters };
-          })
-        }));
-
-        const res = feedbackMgr.importFeedbackPayloads(
-          jsonEntries.map((it) => ({ filename: it.filename, data: it.rawText }))
-        );
-        if (res.hasChanges) {
-          bumpFeedback();
-          showAutoRefreshNotification({
-            variant: 'update',
-            title: opts.isAuto ? '🔔 Novedades incorporadas (feedback/)' : '🔔 Feedback actualizado',
-            message: formatFeedbackChangeSummary(res) +
-              (opts.isAuto && (liveStateRef.current.openComposer || liveStateRef.current.editingCommentId || liveStateRef.current.replyingToId)
-                ? ' · Editor abierto conservado.'
-                : '.'),
-            showCommentsAction: true,
-            durationMs: opts.isAuto ? 9000 : 7500
-          });
-        }
-
-        if (scan.updatedMetas.length > 0) {
-          scan.updatedMetas.forEach((u) => {
-            const stInfo = IterationModel.getIterationStatusInfo(u.nextMeta.status);
-            showAutoRefreshNotification({
-              variant: 'info',
-              title: `🔄 Estado actualizado (${u.id})`,
-              message: `Ahora está en "${stInfo.icon} ${stInfo.label}"${u.nextMeta.updatedBy ? ` (por ${u.nextMeta.updatedBy})` : ''}.`,
-              durationMs: 7500
-            });
-          });
-        }
-
-        if (scan.newIterations.length > 0) {
-          const newest = scan.newIterations[scan.newIterations.length - 1];
-          showAutoRefreshNotification({
-            variant: 'update',
-            title: '✨ Nueva iteración detectada',
-            message: `Se encontró ${newest.id} (${newest.meta.title}) en disco.`,
-            actionLabel: `Abrir ${newest.id}`,
-            onAction: () => {
-              setSelectedBaseId(tgt.id);
-              setSelectedTargetId(newest.id);
-              setFilterStatus('changed');
-              setExpandedHunks(new Set());
-              setExpandedThreads(new Set());
-              setOpenComposer(null);
-              loadIterationFeedback(proj.id, newest, tgt, true, false);
-            },
-            durationMs: 14000
-          });
-        }
-
-        if (!res.hasChanges && scan.updatedMetas.length === 0 && scan.newIterations.length === 0 && !opts.isAuto && !opts.silentIfNoChanges) {
-          showToast(`✓ Sin novedades en ${tgt.id}/ (${res.importedFiles} JSON revisados).`);
-        }
-      } catch (e) {
-        if (!opts.isAuto) {
-          showToast(`No se pudo refrescar feedback/: ${e.message}`);
-        }
-      }
-      return;
-    }
-
-    if (ws.isSnapshotMode) {
-      showToast('Este es un informe HTML estático; usa "📥 Importar JSON (N)" si quieres cargar comentarios adicionales.');
-      return;
-    }
-
-    if (importFilesInputRef.current) {
-      importFilesInputRef.current.value = '';
-      importFilesInputRef.current.click();
-    }
-  }, [feedbackMgr, bumpFeedback, showAutoRefreshNotification, showToast]);
-
-  useEffect(() => {
-    const ctrl = AutoRefreshController.create({
-      storage: safeStorage,
-      canRun: () => {
-        const s = liveStateRef.current;
-        return Boolean(s.screen === 'workspace' && s.workspace.rootDirHandle && !s.workspace.isSnapshotMode && s.targetIteration);
-      },
-      onTick: () => refreshFeedbackFromDisk({ isAuto: true, silentIfNoChanges: true }),
-      onStateChange: (st) => {
-        setAutoRefreshState(st);
-        setAutoRefreshSecInput(String(st.intervalSec));
-      }
-    });
-    autoRefreshCtrlRef.current = ctrl;
-    ctrl.sync(false);
-    return () => ctrl.stop();
-  }, [safeStorage, refreshFeedbackFromDisk]);
-
-  useEffect(() => {
-    if (autoRefreshCtrlRef.current) {
-      autoRefreshCtrlRef.current.sync(false);
-    }
-  }, [screen, workspace.rootDirHandle, workspace.isSnapshotMode, selectedTargetId]);
-
-  useEffect(() => {
-    function handleVisibility() {
-      if (autoRefreshCtrlRef.current) {
-        autoRefreshCtrlRef.current.setPaused(Boolean(document.hidden));
-      }
-    }
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, []);
-
-  // beforeunload guard
-  useEffect(() => {
-    function handleBeforeUnload(e) {
-      if (feedbackMgr.isDirty()) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    }
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [feedbackMgr]);
-
-  // Helper: confirm discarding dirty feedback before switching iteration/project/folder
-  const confirmLeaveIfDirty = useCallback(() => {
-    if (!feedbackMgr.isDirty()) return true;
-    return window.confirm('Tienes cambios en tus comentarios que aún no has guardado en JSON. ¿Seguro que quieres continuar y descartarlos?');
-  }, [feedbackMgr]);
-
-  // Open a project (defaults to latest iteration vs previous, or explicit targetId)
-  const openProject = useCallback((projectObj, explicitTargetId = null, forceSkipDirty = false) => {
-    if (!projectObj) return;
-    if (!forceSkipDirty && !confirmLeaveIfDirty()) return;
-
-    const iterations = projectObj.iterations || [];
-    let pair;
-    if (explicitTargetId && iterations.some((it) => it.id === explicitTargetId)) {
-      pair = {
-        baseId: IterationModel.getDefaultBaseForTarget(iterations, explicitTargetId),
-        targetId: explicitTargetId
-      };
-    } else {
-      pair = IterationModel.getDefaultComparisonPair(iterations);
-    }
-
-    const tgt = iterations.find((it) => it.id === pair.targetId) || null;
-    const bs = pair.baseId ? iterations.find((it) => it.id === pair.baseId) || null : null;
-
-    setActiveProjectId(projectObj.id);
-    setSelectedBaseId(pair.baseId);
-    setSelectedTargetId(pair.targetId);
-    setFilterStatus(pair.baseId ? 'changed' : 'all');
-    setExpandedHunks(new Set());
-    setExpandedThreads(new Set());
-    setOpenComposer(null);
-    setEditingCommentId(null);
-    setReplyingToId(null);
-    setSelectionPopover(null);
-    setIncludeBaseOpenThreads(true);
-    setScreen('workspace');
-
-    loadIterationFeedback(projectObj.id, tgt, bs, true, false);
-  }, [confirmLeaveIfDirty, loadIterationFeedback]);
-
-  // Load workspace from dropped/picked folder entries
-  const handleWorkspaceLoaded = useCallback((entries, dirHandle) => {
-    const res = ProjectLoader.classifyWorkspaceEntries(entries);
-    if (!res.ok) {
-      showToast(res.error || 'No se encontraron iteraciones válidas.');
-      return;
-    }
-
-    const nextWs = {
-      mode: res.mode,
-      workspaceName: res.workspaceName,
-      projects: res.projects,
-      rootDirHandle: dirHandle || null,
-      isSnapshotMode: false,
-      reportMeta: { title: res.workspaceName },
-      snapshotGeneratedAt: ''
-    };
-    setWorkspace(nextWs);
-
-    if (res.mode === 'multi-project' && res.projects.length > 1) {
-      setActiveProjectId(null);
-      setSelectedBaseId(null);
-      setSelectedTargetId(null);
-      feedbackMgr.clearAll();
-      bumpFeedback();
-      setScreen('projects');
-      showToast(`Detectados ${res.projects.length} proyectos en "${res.workspaceName}".`);
-    } else {
-      const onlyProject = res.projects[0];
-      openProject(onlyProject, null, true);
-      if (dirHandle) {
-        const arSec = autoRefreshCtrlRef.current ? autoRefreshCtrlRef.current.getState().intervalSec : 30;
-        showAutoRefreshNotification({
-          variant: 'info',
-          title: '🔄 Auto-refresco activo',
-          message: `Comprobando novedades en feedback/ cada ${arSec} s.`,
-          durationMs: 4500
-        });
-      }
-    }
-  }, [feedbackMgr, bumpFeedback, openProject, showToast, showAutoRefreshNotification]);
-
-  // Boot from embedded Schema v2.0 Snapshot HTML if present
-  useEffect(() => {
-    const el = document.getElementById('embedded-diff-data');
-    if (!el || !el.textContent || el.textContent.trim() === 'null') return;
-    try {
-      const snap = JSON.parse(el.textContent);
-      if (!snap || snap.schemaVersion !== '2.0' || !snap.project || !Array.isArray(snap.project.iterations)) {
-        return;
-      }
-      const proj = {
-        ...snap.project,
-        dirSegments: []
-      };
-      setWorkspace({
-        mode: 'single-project',
-        workspaceName: proj.name,
-        projects: [proj],
-        rootDirHandle: null,
-        isSnapshotMode: true,
-        reportMeta: snap.reportMeta || { title: proj.name, note: '' },
-        snapshotGeneratedAt: snap.generatedAt || ''
-      });
-      setActiveProjectId(proj.id);
-      const pair = snap.selectedTargetId
-        ? { baseId: snap.selectedBaseId || null, targetId: snap.selectedTargetId }
-        : IterationModel.getDefaultComparisonPair(proj.iterations);
-      setSelectedBaseId(pair.baseId);
-      setSelectedTargetId(pair.targetId);
-      setFilterStatus(pair.baseId ? 'changed' : 'all');
-      setIncludeBaseOpenThreads(true);
-      setScreen('workspace');
-
-      const tgt = proj.iterations.find((it) => it.id === pair.targetId) || null;
-      const bs = pair.baseId ? proj.iterations.find((it) => it.id === pair.baseId) || null : null;
-      loadIterationFeedback(proj.id, tgt, bs, true, true);
-    } catch {
-      showToast('Error al leer los datos incrustados del informe.');
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Iteration switches inside workspace
-  const handleSelectTargetIteration = useCallback((nextTargetId) => {
-    if (!activeProject || nextTargetId === selectedTargetId) return;
-    if (!confirmLeaveIfDirty()) return;
-
-    const nextBaseId = IterationModel.getDefaultBaseForTarget(activeProject.iterations, nextTargetId);
-    const tgt = activeProject.iterations.find((it) => it.id === nextTargetId) || null;
-    const bs = nextBaseId ? activeProject.iterations.find((it) => it.id === nextBaseId) || null : null;
-
-    setSelectedTargetId(nextTargetId);
-    setSelectedBaseId(nextBaseId);
-    setFilterStatus(nextBaseId ? 'changed' : 'all');
-    setExpandedHunks(new Set());
-    setExpandedThreads(new Set());
-    setOpenComposer(null);
-    setEditingCommentId(null);
-    setReplyingToId(null);
-    setSelectionPopover(null);
-    loadIterationFeedback(activeProject.id, tgt, bs, includeBaseOpenThreads, workspace.isSnapshotMode);
-  }, [activeProject, selectedTargetId, confirmLeaveIfDirty, includeBaseOpenThreads, workspace.isSnapshotMode, loadIterationFeedback]);
-
-  const handleSelectBaseIteration = useCallback((nextBaseId) => {
-    if (!activeProject || nextBaseId === selectedBaseId) return;
-    const bs = nextBaseId ? activeProject.iterations.find((it) => it.id === nextBaseId) || null : null;
-    setSelectedBaseId(nextBaseId);
-    setFilterStatus(nextBaseId ? 'changed' : 'all');
-    setExpandedHunks(new Set());
-    setOpenComposer(null);
-    setSelectionPopover(null);
-
-    if (!feedbackMgr.isDirty()) {
-      loadIterationFeedback(activeProject.id, targetIteration, bs, includeBaseOpenThreads, workspace.isSnapshotMode);
-    }
-  }, [activeProject, selectedBaseId, feedbackMgr, targetIteration, includeBaseOpenThreads, workspace.isSnapshotMode, loadIterationFeedback]);
-
-  const handleToggleInheritBaseThreads = useCallback(() => {
-    if (!confirmLeaveIfDirty()) return;
-    const next = !includeBaseOpenThreads;
-    setIncludeBaseOpenThreads(next);
-    loadIterationFeedback(activeProject ? activeProject.id : '', targetIteration, baseIteration, next, workspace.isSnapshotMode);
-  }, [confirmLeaveIfDirty, includeBaseOpenThreads, activeProject, targetIteration, baseIteration, workspace.isSnapshotMode, loadIterationFeedback]);
-
-  // Commit iteration.json metadata to state + disk
-  const commitIterationMeta = useCallback((iterId, nextMetaRaw) => {
-    if (!activeProject) return;
-    ensureAuthorName(async (authorName) => {
-      const serialized = IterationModel.serializeIterationMeta(nextMetaRaw, authorName);
-      const jsonText = JSON.stringify(serialized, null, 2) + '\n';
-
-      // Update in-memory state immediately
-      setWorkspace((prev) => ({
-        ...prev,
-        projects: prev.projects.map((p) => {
-          if (p.id !== activeProject.id) return p;
-          return {
-            ...p,
-            iterations: p.iterations.map((it) =>
-              it.id === iterId ? { ...it, meta: serialized } : it
-            )
-          };
-        })
-      }));
-
-      if (workspace.rootDirHandle) {
-        try {
-          await ProjectLoader.writeIterationMetaToHandle(
-            workspace.rootDirHandle,
-            activeProject.dirSegments,
-            iterId,
-            jsonText
-          );
-          const stInfo = IterationModel.getIterationStatusInfo(serialized.status);
-          showToast(`Estado actualizado en ${iterId}/iteration.json: ${stInfo.icon} ${stInfo.label}`);
-          return;
-        } catch {}
-      }
-
-      downloadTextFile('iteration.json', jsonText, 'application/json;charset=utf-8');
-      showToast(`Actualizado en memoria. Descargado iteration.json (copiar en ${iterId}/).`);
-    });
-  }, [activeProject, workspace.rootDirHandle, ensureAuthorName, showToast]);
-
-  // Intercept transition to 'approved' when open blockers exist (Approval Gate)
+  // Approval Gate on iteration status transition to 'approved'
   const handleSaveIterationMeta = useCallback((iterId, nextMetaRaw) => {
     if (!activeProject) return;
     const targetIt = activeProject.iterations.find((it) => it.id === iterId);
@@ -850,7 +492,6 @@ export default function App() {
     handleSaveIterationMeta(targetIteration.id, { ...targetIteration.meta, status: nextStatus });
   }, [targetIteration, handleSaveIterationMeta]);
 
-  // Save/create project.json metadata (Item 3.10)
   const handleProjectMetaSubmit = useCallback(({ name, slug, description }) => {
     if (!projectMetaModal) return;
     const mode = projectMetaModal.mode;
@@ -886,7 +527,6 @@ export default function App() {
         return;
       }
 
-      // Edit existing project.json
       const targetProj = workspace.projects.find((p) => p.id === projectMetaModal.projectId);
       if (!targetProj) {
         setProjectMetaModal(null);
@@ -923,50 +563,7 @@ export default function App() {
       downloadTextFile('project.json', jsonText, 'application/json;charset=utf-8');
       showToast(`Actualizado en memoria. Descargado project.json (copiar en ${targetProj.id}/).`);
     });
-  }, [projectMetaModal, workspace.rootDirHandle, workspace.projects, ensureAuthorName, openProject, showToast]);
-
-  // Save feedback JSON
-  const handleSaveFeedback = useCallback(() => {
-    if (!activeProject || !targetIteration) return;
-    ensureAuthorName(async (authorName) => {
-      const onlyMine = !exportAllAuthors && feedbackMgr.getAuthors().some(
-        (a) => ProjectLoader.stripAccents(a) !== ProjectLoader.stripAccents(authorName)
-      );
-      const payload = feedbackMgr.exportFeedbackJson({
-        onlyCurrentAuthor: onlyMine,
-        reportMeta: {
-          title: `${activeProject.name} — ${targetIteration.meta.title}`,
-          projectName: activeProject.name,
-          iterationId: targetIteration.id
-        },
-        totalFiles: comparison ? comparison.stats.totalFiles : 0
-      });
-      const filename = FeedbackManager.buildFeedbackFilename(authorName);
-      const jsonText = JSON.stringify(payload, null, 2) + '\n';
-
-      if (workspace.rootDirHandle) {
-        try {
-          await ProjectLoader.writeFeedbackToIterationHandle(
-            workspace.rootDirHandle,
-            activeProject.dirSegments,
-            targetIteration.id,
-            filename,
-            jsonText
-          );
-          feedbackMgr.markSaved();
-          bumpFeedback();
-          showToast(`💾 Guardado en ${targetIteration.id}/feedback/${filename}`);
-          await refreshFeedbackFromDisk({ silentIfNoChanges: true });
-          return;
-        } catch {}
-      }
-
-      downloadTextFile(filename, jsonText, 'application/json;charset=utf-8');
-      feedbackMgr.markSaved();
-      bumpFeedback();
-      showToast(`Feedback descargado como ${filename} (copiar en ${targetIteration.id}/feedback/).`);
-    });
-  }, [activeProject, targetIteration, exportAllAuthors, feedbackMgr, comparison, workspace.rootDirHandle, ensureAuthorName, bumpFeedback, refreshFeedbackFromDisk, showToast]);
+  }, [projectMetaModal, workspace.rootDirHandle, workspace.projects, setWorkspace, ensureAuthorName, openProject, showToast]);
 
   // Thread / Composer helpers
   const toggleThread = useCallback((threadKey) => {
@@ -989,9 +586,7 @@ export default function App() {
   const handleOpenComposer = useCallback((target) => {
     ensureAuthorName(() => {
       setOpenComposer(target);
-      if (activePath) {
-        expandThread(threadKeyForTarget(activePath, target));
-      }
+      if (activePath) expandThread(threadKeyForTarget(activePath, target));
     });
   }, [ensureAuthorName, activePath, expandThread]);
 
@@ -1083,7 +678,6 @@ export default function App() {
     setReplyingToId(null);
   }, [activePath]);
 
-  // Comment actions passed down to CommentThread / CommentCard
   const commentActions = useMemo(() => ({
     editingCommentId,
     replyingToId,
@@ -1147,21 +741,6 @@ export default function App() {
     onCancelNew: () => setOpenComposer(null)
   }), [editingCommentId, replyingToId, feedbackMgr, feedbackVersion, activeFile, activePath, ensureAuthorName, expandThread, bumpFeedback, showToast]);
 
-  const handleVirtualWorkspaceLoaded = useCallback((wsResult) => {
-    if (!wsResult || !wsResult.ok) return;
-    setWorkspace({
-      mode: wsResult.mode,
-      workspaceName: wsResult.workspaceName,
-      projects: wsResult.projects,
-      rootDirHandle: null,
-      isSnapshotMode: false,
-      reportMeta: { title: wsResult.workspaceName },
-      snapshotGeneratedAt: ''
-    });
-    openProject(wsResult.projects[0], null, true);
-  }, [openProject]);
-
-  // Navigate prev/next change
   const navigateChange = useCallback((delta) => {
     const scrollEl = diffScrollRef.current;
     if (!scrollEl) return;
@@ -1198,36 +777,31 @@ export default function App() {
     }, 40);
   }, [activeFile, effectiveFileComments, feedbackMgr, relocMap, expandThread, showToast]);
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    function handleKeyDown(e) {
-      if (e.altKey && e.shiftKey && e.key === 'ArrowUp') { e.preventDefault(); navigateOpenComment(-1); return; }
-      if (e.altKey && e.shiftKey && e.key === 'ArrowDown') { e.preventDefault(); navigateOpenComment(1); return; }
-      if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); navigateChange(-1); }
-      if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); navigateChange(1); }
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
-        if (comparison && screen === 'workspace') {
-          e.preventDefault();
-          setSearchModalOpen(true);
-        }
-      }
-      if (e.key === 'Escape') {
-        setSearchModalOpen(false);
-        setSummaryModalOpen(false);
-        setSnapshotModalOpen(false);
-        setAuthorModalOpen(false);
-        setAiExportModalOpen(false);
-        setIterationModalOpen(false);
-        setApprovalGateState(null);
-        setProjectSummaryId(null);
-        setProjectMetaModal(null);
-        setLightboxImage(null);
-        setSelectionPopover(null);
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [navigateChange, navigateOpenComment, comparison, screen]);
+  const closeAllOverlays = useCallback(() => {
+    setSearchModalOpen(false);
+    setSummaryModalOpen(false);
+    setSnapshotModalOpen(false);
+    setAuthorModalOpen(false);
+    setAiExportModalOpen(false);
+    setIterationModalOpen(false);
+    setShortcutsModalOpen(false);
+    setApprovalGateState(null);
+    setProjectSummaryId(null);
+    setProjectMetaModal(null);
+    setLightboxImage(null);
+    setSelectionPopover(null);
+  }, []);
+
+  useKeyboardShortcuts({
+    canSave: Boolean(comparison && screen === 'workspace'),
+    canSearch: Boolean(comparison && screen === 'workspace'),
+    onSave: handleSaveFeedback,
+    onOpenSearch: () => setSearchModalOpen(true),
+    onNavigateChange: navigateChange,
+    onNavigateOpenComment: navigateOpenComment,
+    onToggleHelp: () => setShortcutsModalOpen((v) => !v),
+    onEscape: closeAllOverlays
+  });
 
   // Visual Markdown inline text selection popover
   const handleVisualMouseUp = useCallback(() => {
@@ -1310,7 +884,6 @@ export default function App() {
     handleOpenComposer(tgt);
   }, [selectionPopover, handleOpenComposer]);
 
-  // Jump from Drawer to Comment
   const handleJumpToComment = useCallback((c, effSide, effLine, reloc) => {
     setActivePath(c.file);
     const effComment = { ...c, side: effSide, lineNumber: effLine };
@@ -1321,9 +894,7 @@ export default function App() {
     const nextThreads = new Set(expandedThreads);
     const nextHunks = new Set(expandedHunks);
     nextThreads.add(tKey);
-    if (effLine) {
-      nextThreads.add(`line:${c.file}:${effSide || 'after'}:${effLine}`);
-    }
+    if (effLine) nextThreads.add(`line:${c.file}:${effSide || 'after'}:${effLine}`);
 
     const targetF = comparison ? comparison.files.find((f) => f.path === c.file) : null;
     if (targetF) {
@@ -1376,7 +947,6 @@ export default function App() {
     }, 50);
   }, [comparison, expandedThreads, expandedHunks, fullContext, baselineOnly, baseIteration, targetIteration, activeProject]);
 
-  // Jump from Search modal to match
   const handleJumpToSearchMatch = useCallback((filePath, match) => {
     setSearchModalOpen(false);
     setActivePath(filePath);
@@ -1424,58 +994,6 @@ export default function App() {
     }, 50);
   }, [comparison, fullContext, baselineOnly]);
 
-  // Snapshot Export (Schema v2.0)
-  const handleConfirmSnapshot = useCallback(({ title, note, includeComments, includeAllIterations }) => {
-    if (!activeProject || !targetIteration) return;
-    const shell = (typeof window !== 'undefined' && window.__INITIAL_SHELL_HTML__) || '';
-    if (!shell) {
-      showToast('Plantilla HTML no disponible para exportar.');
-      return;
-    }
-
-    const currentTargetFeedback = includeComments
-      ? feedbackMgr.exportFeedbackJson({
-          onlyCurrentAuthor: false,
-          reportMeta: { title },
-          totalFiles: comparison ? comparison.stats.totalFiles : 0
-        })
-      : null;
-
-    const payload = SnapshotExporter.buildProjectSnapshotPayload({
-      project: activeProject,
-      selectedBaseId,
-      selectedTargetId,
-      includeAllIterations,
-      includeComments,
-      currentTargetFeedbackJson: currentTargetFeedback,
-      reportMeta: { title, note }
-    });
-
-    const html = SnapshotExporter.buildSnapshotHtml(shell, payload);
-    const dateStr = new Date().toISOString().slice(0, 10);
-    downloadTextFile(`informe_${activeProject.id}_${dateStr}.html`, html, 'text/html;charset=utf-8');
-    if (includeComments && feedbackMgr.isDirty()) {
-      feedbackMgr.markSaved();
-      bumpFeedback();
-    }
-    setSnapshotModalOpen(false);
-    showToast('Informe HTML autocontenido (v2.0) descargado.');
-  }, [activeProject, targetIteration, selectedBaseId, selectedTargetId, feedbackMgr, comparison, bumpFeedback, showToast]);
-
-  // Import N JSON files manually
-  const handleImportJsonInput = useCallback(async (e) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const payloads = [];
-    for (let i = 0; i < files.length; i++) {
-      payloads.push({ filename: files[i].name, data: await files[i].text() });
-    }
-    const res = feedbackMgr.importFeedbackPayloads(payloads);
-    bumpFeedback();
-    showToast(`Importados ${res.importedFiles} ficheros (${res.addedComments} nuevos, ${res.skippedInvalid} omitidos).`);
-  }, [feedbackMgr, bumpFeedback, showToast]);
-
-  // Meta for summaries / AI exports
   const activeReportMeta = useMemo(() => {
     const st = targetIteration ? IterationModel.getIterationStatusInfo(targetIteration.meta.status) : null;
     return {
@@ -1519,20 +1037,6 @@ export default function App() {
     return { text: `${hasBlocker ? '🔴 ' : '💬 '}${open.length}`, hasBlocker };
   }, [comparison, feedbackMgr, feedbackVersion]);
 
-  const handleChangeFolder = useCallback(() => {
-    if (!confirmLeaveIfDirty()) return;
-    if (feedbackMgr.isDirty()) feedbackMgr.markSaved();
-    setWorkspace((prev) => ({ ...prev, rootDirHandle: null, isSnapshotMode: false }));
-    setScreen('landing');
-    bumpFeedback();
-  }, [confirmLeaveIfDirty, feedbackMgr, bumpFeedback]);
-
-  const handleBackToProjects = useCallback(() => {
-    if (!confirmLeaveIfDirty()) return;
-    setScreen('projects');
-  }, [confirmLeaveIfDirty]);
-
-  // Render Landing or Project Picker
   if (screen === 'landing') {
     return (
       <>
@@ -1544,6 +1048,7 @@ export default function App() {
           onVirtualWorkspaceLoaded={handleVirtualWorkspaceLoaded}
           onError={showToast}
         />
+        <KeyboardShortcutsModal open={shortcutsModalOpen} onClose={() => setShortcutsModalOpen(false)} />
         <ToastStack toasts={toasts} />
       </>
     );
@@ -1612,12 +1117,12 @@ export default function App() {
           onClose={() => setProjectMetaModal(null)}
           onSubmit={handleProjectMetaSubmit}
         />
+        <KeyboardShortcutsModal open={shortcutsModalOpen} onClose={() => setShortcutsModalOpen(false)} />
         <ToastStack toasts={toasts} />
       </>
     );
   }
 
-  // Workspace Screen
   const outdatedComments = effectiveFileComments.filter((c) => c._relocStatus === 'outdated');
   const topComments = effectiveFileComments.filter((c) => c.scope === 'file');
   const fileTarget = { scope: 'file', side: null, lineNumber: null, blockIndex: null, excerpt: '' };
@@ -1648,39 +1153,19 @@ export default function App() {
         badgeText={badgeText}
         onRefreshFeedback={() => refreshFeedbackFromDisk({ silentIfNoChanges: false })}
         isSnapshotMode={workspace.isSnapshotMode}
-        autoRefreshState={autoRefreshState}
-        autoRefreshSecInput={autoRefreshSecInput}
-        onAutoRefreshToggle={(checked) => {
-          if (!autoRefreshCtrlRef.current) return;
-          const st = autoRefreshCtrlRef.current.setEnabled(checked);
-          showAutoRefreshNotification({
-            variant: 'info',
-            title: st.enabled ? '🔄 Auto-refresco activado' : '⏸️ Auto-refresco desactivado',
-            message: st.enabled
-              ? `Buscando nuevos comentarios en feedback/ cada ${st.intervalSec} s.`
-              : 'Pulsa "🔄 Refrescar" cuando quieras buscar novedades.',
-            durationMs: 4000
-          });
-        }}
-        onAutoRefreshSecInputChange={setAutoRefreshSecInput}
-        onAutoRefreshSecCommit={(val) => {
-          if (!autoRefreshCtrlRef.current) return;
-          const norm = autoRefreshCtrlRef.current.setIntervalSec(val);
-          setAutoRefreshSecInput(String(norm));
-          if (autoRefreshCtrlRef.current.getState().enabled) {
-            showAutoRefreshNotification({
-              variant: 'info',
-              title: '🔄 Intervalo actualizado',
-              message: `Se comprobará feedback/ cada ${norm} s.`,
-              durationMs: 4000
-            });
-          }
-        }}
+        autoRefreshState={autoRefresh.autoRefreshState}
+        autoRefreshSecInput={autoRefresh.autoRefreshSecInput}
+        onAutoRefreshToggle={autoRefresh.handleAutoRefreshToggle}
+        onAutoRefreshSecInputChange={autoRefresh.setAutoRefreshSecInput}
+        onAutoRefreshSecCommit={autoRefresh.handleAutoRefreshSecCommit}
         hasDirHandle={Boolean(workspace.rootDirHandle)}
         dirty={feedbackMgr.isDirty()}
         dirtyCount={feedbackMgr.getDirtyCount()}
+        saveError={lastSaveError}
         onSaveFeedback={handleSaveFeedback}
+        onRetrySave={handleSaveFeedback}
         onOpenSnapshot={() => setSnapshotModalOpen(true)}
+        onOpenShortcuts={() => setShortcutsModalOpen(true)}
         onPrint={() => window.print()}
         onChangeFolder={handleChangeFolder}
         onToggleTheme={toggleTheme}
@@ -1990,7 +1475,6 @@ export default function App() {
         />
       </div>
 
-      {/* Hidden input for manual multi-JSON import */}
       <input
         ref={importFilesInputRef}
         type="file"
@@ -2000,7 +1484,6 @@ export default function App() {
         onChange={handleImportJsonInput}
       />
 
-      {/* Inline Selection Popover */}
       {selectionPopover && (
         <div
           className="selection-popover"
@@ -2017,7 +1500,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Modals */}
       <AuthorModal
         open={authorModalOpen}
         initialAuthor={author}
@@ -2143,6 +1625,11 @@ export default function App() {
       <ImageLightboxModal
         image={lightboxImage}
         onClose={() => setLightboxImage(null)}
+      />
+
+      <KeyboardShortcutsModal
+        open={shortcutsModalOpen}
+        onClose={() => setShortcutsModalOpen(false)}
       />
 
       <AutoRefreshNotifications

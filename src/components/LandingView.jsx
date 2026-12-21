@@ -214,6 +214,7 @@ export default function LandingView({
           onChange={handleFileInput}
         />
         <input
+          id="input-single-file"
           ref={singleFileInputRef}
           type="file"
           accept=".md,.markdown,.mdx,.txt,.json,.yml,.yaml"
@@ -221,6 +222,7 @@ export default function LandingView({
           onChange={handleSingleDraftFile}
         />
         <input
+          id="input-two-before"
           ref={twoBeforeInputRef}
           type="file"
           accept=".md,.markdown,.mdx,.txt"
@@ -228,6 +230,7 @@ export default function LandingView({
           onChange={(e) => handlePickTwoFile('before', e)}
         />
         <input
+          id="input-two-after"
           ref={twoAfterInputRef}
           type="file"
           accept=".md,.markdown,.mdx,.txt"

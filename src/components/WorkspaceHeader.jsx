@@ -29,8 +29,11 @@ export default function WorkspaceHeader({
   hasDirHandle,
   dirty,
   dirtyCount,
+  saveError,
   onSaveFeedback,
+  onRetrySave,
   onOpenSnapshot,
+  onOpenShortcuts,
   onPrint,
   onChangeFolder,
   onToggleTheme
@@ -206,15 +209,35 @@ export default function WorkspaceHeader({
         <button
           className={`btn btn-sm ${dirty ? 'btn-warning' : 'btn-success'}`}
           type="button"
+          title="Guardar feedback (Ctrl+S)"
           onClick={onSaveFeedback}
         >
           💾 Guardar feedback
         </button>
+        {saveError && !isSnapshotMode && (
+          <button
+            className="btn btn-sm btn-warning"
+            type="button"
+            title={saveError.message || 'Reintentar guardado en feedback/'}
+            onClick={onRetrySave || onSaveFeedback}
+          >
+            ↻ Reintentar
+          </button>
+        )}
         <span className={`pill ${dirty ? 'pill-dirty' : 'pill-saved'}`}>
           {dirty ? `● Sin guardar (${dirtyCount})` : '✓ Guardado'}
         </span>
         <button className="btn btn-sm" type="button" onClick={onOpenSnapshot}>
           📦 Exportar HTML
+        </button>
+        <button
+          className="btn btn-sm btn-icon"
+          type="button"
+          title="Atajos de teclado (?)"
+          aria-label="Atajos de teclado"
+          onClick={onOpenShortcuts}
+        >
+          ⌨️
         </button>
         <button className="btn btn-sm btn-icon" type="button" title="Imprimir o guardar en PDF" onClick={onPrint}>
           🖨️
