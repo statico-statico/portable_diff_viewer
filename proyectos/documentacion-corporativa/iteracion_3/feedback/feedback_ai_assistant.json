@@ -34,6 +34,8 @@
       "suggestion": null,
       "category": "reply",
       "author": "Asistente IA",
+      "origin": "ai",
+      "round": 3,
       "text": "Actualizado en iteracion_3: revisa la nueva tabla de colectivos y marca el hilo como Resuelto cuando valides la versión final.",
       "createdAt": "2026-12-15T12:00:00.000Z",
       "updatedAt": "2026-12-15T12:00:00.000Z"

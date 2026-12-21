@@ -71,10 +71,23 @@ Consulta [.github/skills/markdown-review-round/SKILL.md](.github/skills/markdown
 - **Gate de aprobación:** impide marcar una iteración como `✅ Aprobada` sin aviso si quedan bloqueantes abiertos.
 - **Auto-refresco ampliado:** vigila `feedback/*.json`, cambios de estado en `iteration.json` y nuevas carpetas `iteracion_{N+1}/` creadas en disco.
 - **Badge de verificación en hilos heredados:** destaca hilos traídos de la iteración anterior cuyo texto ya cambió (`fuzzy`/`projected`/`on_deleted`) con botón rápido **✓ Marcar resuelto**.
-- **Índice navegable (TOC) en Visual Markdown:** navegación por secciones `H1–H3` con indicadores de cambios y comentarios abiertos.
+- **Índice navegable (TOC) en Visual Markdown:** navegación por secciones `H1–H4` con indicadores de cambios y comentarios abiertos.
 - **Evolución de archivo y Resumen ejecutivo de proyecto:** barra de evolución por iteración en el encabezado del archivo y modal **📈 Proyecto** exportable a acta Markdown.
 - **Alertas Markdown corporativas (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`)** y **persistencia de preferencias + borradores locales por `proyecto::iteración`**.
 - **Gestión de `project.json`:** edición de nombre/descripción y creación de nuevos proyectos (`+ Nuevo proyecto`) desde la galería.
+- **Visual Markdown y Diff enriquecido:**
+  - Orden canónico de ediciones en Myers (`delete` antes que `insert` dentro de bloques modificados).
+  - Diff en línea conservando `**negrita**`, `*cursiva*`, `` `código` ``, `~~tachado~~` y enlaces sanitizados.
+  - Tabla diff para **Frontmatter YAML**, **listas anidadas/multilínea**, **diff línea a línea en bloques de código** con etiqueta de lenguaje e índice TOC ampliado a **`H1–H4`**.
+  - Conmutador **Control de cambios / Vista final limpia** dentro de Visual Markdown.
+  - **Detección automática de renombrados** (`protocolo-teletrabajo.md → politicas/normativa-trabajo-remoto.md`) preservando comentarios.
+  - **Modos rápidos** en la pantalla inicial (**Revisar 1 archivo** y **Comparar 2 archivos**) sin preparar carpetas.
+  - Navegación rápida entre hilos abiertos (**`💬↑` / `💬↓`** o `Alt+Shift+↑/↓`).
+- **Flujo IA y exportaciones avanzadas:**
+  - Badges de procedencia IA (**`🤖 IA`**, **`Ronda N`**) y aviso de respuesta IA pendiente de verificación humana.
+  - Formatos adicionales en **Exportar para IA**: **Unified Diff (`.diff`)** y **CriticMarkup (`.critic.md`)**.
+  - Subcomando CLI **`apply-suggestions`** (aplicación determinista de sugerencias literales con `--dry-run` y `--include-base-open`).
+  - Servidor MCP local sin dependencias: `.github/skills/markdown-review-round/scripts/review_round_mcp.py`.
 
 ---
 

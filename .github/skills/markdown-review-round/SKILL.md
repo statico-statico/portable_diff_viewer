@@ -25,9 +25,25 @@ Use `.github/skills/markdown-review-round/scripts/review_round_helper.py` (Pytho
 
 - `list-iterations`: lists all iterations with status, doc count, and open/total threads.
 - `export`: exports open threads from `--iteration` (default: latest) and optionally `--include-base-open` for carried-over threads from the previous iteration.
+- `apply-suggestions`: deterministically applies unambiguous literal `suggestion.originalText` → `proposedText` replacements inside `--iteration` (supports `--include-base-open`, `--dry-run`, `--include-resolved`, `--format json|md`).
 - `new-iteration`: creates `iteracion_{N+1}/` copying documents (excluding `feedback/` and `iteration.json`) from `--from` (default: latest), creates `iteration.json`, and optionally updates `--prev-status`.
 - `set-status`: updates `status` (`draft | in_review | changes_requested | approved | archived`), `title`, and `description` in `iteration.json`.
-- `write-ai-feedback`: creates/updates `iteracion_N/feedback/feedback_ai_assistant.json` (`schemaVersion: "1.2"`, `resolutions: {}`), resolving `parentId` against both the target iteration and the previous iteration.
+- `write-ai-feedback`: creates/updates `iteracion_N/feedback/feedback_ai_assistant.json` (`schemaVersion: "1.2"`, `origin: "ai"`, `--round N`, `resolutions: {}`), resolving `parentId` against both the target iteration and the previous iteration.
+
+### Optional Local MCP Server (`review_round_mcp.py`)
+
+For MCP-capable agents (Claude Code, Cursor, Antigravity, Codex), `.github/skills/markdown-review-round/scripts/review_round_mcp.py` exposes 7 stdio JSON-RPC tools over the same workspace guards (`list_iterations`, `list_open_threads`, `get_file_diff`, `apply_suggestions`, `reply_thread`, `new_iteration`, `set_iteration_status`):
+
+```json
+{
+  "mcpServers": {
+    "markdown-review-round": {
+      "command": "python",
+      "args": [".github/skills/markdown-review-round/scripts/review_round_mcp.py"]
+    }
+  }
+}
+```
 
 ---
 
@@ -49,7 +65,12 @@ python .github/skills/markdown-review-round/scripts/review_round_helper.py new-i
 ```
 
 ### 4. Apply Document Revisions
-Edit only the Markdown files inside the newly created `iteracion_{N+1}/`:
+Optionally apply unambiguous literal suggestions deterministically first:
+```powershell
+python .github/skills/markdown-review-round/scripts/review_round_helper.py apply-suggestions --project proyectos/documentacion-corporativa --iteration iteracion_4 --include-base-open --dry-run
+python .github/skills/markdown-review-round/scripts/review_round_helper.py apply-suggestions --project proyectos/documentacion-corporativa --iteration iteracion_4 --include-base-open
+```
+Then edit remaining Markdown files inside the newly created `iteracion_{N+1}/`:
 - Prioritize **BLOQUEANTE (`blocker`)** and **SUGERENCIA (`suggestion`)** threads.
 - Apply `suggestion.proposedText` verbatim when consistent with thread replies.
 - Skip/flag **DUDA (`question`)** threads awaiting human input.
@@ -57,7 +78,7 @@ Edit only the Markdown files inside the newly created `iteracion_{N+1}/`:
 ### 5. Write AI Replies
 Create a temporary JSON file with `[{ "parentId": "...", "text": "..." }]` (outside `feedback/`) and run:
 ```powershell
-python .github/skills/markdown-review-round/scripts/review_round_helper.py write-ai-feedback --project proyectos/documentacion-corporativa --iteration iteracion_4 --replies-json path/to/replies.json
+python .github/skills/markdown-review-round/scripts/review_round_helper.py write-ai-feedback --project proyectos/documentacion-corporativa --iteration iteracion_4 --round 4 --replies-json path/to/replies.json
 ```
 
 ### 6. Verify

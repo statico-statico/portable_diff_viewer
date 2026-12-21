@@ -560,3 +560,179 @@ test('ProjectSummary: resumen ejecutivo multi-iteración y acta Markdown', () =>
   assert.ok(md.includes('iteracion_3'));
   assert.ok(md.includes('Puntos críticos abiertos en la última iteración'));
 });
+
+test('DiffEngine e3bef2c: orden canónico Myers (delete antes que insert) en politica-vacaciones.md', () => {
+  const entries = walkDisk(PROYECTOS_DIR, 'proyectos');
+  const ws = ProjectLoader.classifyWorkspaceEntries(entries);
+  const corp = ws.projects.find((p) => p.id === 'documentacion-corporativa');
+  const oldMd = corp.iterations[0].textMap['politica-vacaciones.md'];
+  const newMd = corp.iterations[1].textMap['politica-vacaciones.md'];
+
+  // Verify raw edit ordering: no insert immediately before delete
+  const ops = DiffEngine.diffLines(oldMd, newMd);
+  for (let i = 1; i < ops.length; i++) {
+    assert.ok(
+      !(ops[i - 1].type === 'insert' && ops[i].type === 'delete'),
+      `Se encontró insert antes de delete en índice ${i}`
+    );
+  }
+  assert.deepEqual(ops.filter((o) => o.type !== 'insert').map((o) => o.text), oldMd.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n'));
+  assert.deepEqual(ops.filter((o) => o.type !== 'delete').map((o) => o.text), newMd.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n'));
+
+  // Blockquote L23 and ordered list L27 should be modified (not separated del + ins)
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(oldMd, newMd);
+  const bq = blocks.find((b) => b.type === 'blockquote');
+  assert.ok(bq && bq.status === 'modified', 'Blockquote debería detectarse como modified');
+  const ol = blocks.find((b) => b.type === 'list' && b.html.includes('<ol'));
+  assert.ok(ol && ol.status === 'modified', 'Lista ordenada debería detectarse como modified');
+});
+
+test('MarkdownVisualDiff 03895bf: inline diff enriquecido, frontmatter YAML, listas anidadas, bloques de código, cleanHtml y TOC H1-H4', () => {
+  // Rich inline diff preserving <strong> and neutralizing XSS
+  const rich = MarkdownVisualDiff.renderInlineWordDiff(
+    'Texto **importante** con [enlace](javascript:alert(1)) y <script>x</script>',
+    'Texto **actualizado** con [enlace](https://example.com) y ok'
+  );
+  assert.ok(rich.html.includes('<strong>'));
+  assert.ok(rich.html.includes('<del class="md-del">') && rich.html.includes('<ins class="md-ins">'));
+  assert.ok(!rich.html.toLowerCase().includes('javascript:'));
+  assert.ok(!rich.html.includes('<script>'));
+  assert.ok(rich.html.includes('href="https://example.com"'));
+
+  // YAML frontmatter diff
+  const oldDoc = [
+    '---',
+    'title: Guía',
+    'version: "1.0"',
+    'legacy: si',
+    '---',
+    '',
+    '# Título principal',
+    '',
+    '## Sección 2',
+    '',
+    '### Subsección 2.1',
+    '',
+    '#### Detalle 2.1.1',
+    '',
+    '- Nivel 1',
+    '  continuación indentada',
+    '  - Nivel 2',
+    '',
+    '```yaml',
+    'service: api',
+    'timeout: 30',
+    '```'
+  ].join('\n');
+
+  const newDoc = [
+    '---',
+    'title: Guía',
+    'version: "2.0"',
+    'estado: revision',
+    '---',
+    '',
+    '# Título principal',
+    '',
+    '## Sección 2',
+    '',
+    '### Subsección 2.1',
+    '',
+    '#### Detalle 2.1.1',
+    '',
+    '- Nivel 1',
+    '  continuación indentada',
+    '  - Nivel 2 modificado',
+    '',
+    '```yaml',
+    'service: api',
+    'timeout: 60',
+    '```'
+  ].join('\n');
+
+  const blocks = MarkdownVisualDiff.diffMarkdownBlocks(oldDoc, newDoc);
+  const fm = blocks.find((b) => b.type === 'frontmatter');
+  assert.ok(fm && fm.status === 'modified');
+  assert.ok(fm.html.includes('md-frontmatter-table'));
+  assert.ok(fm.html.includes('tbl-cell-mod'));
+  assert.ok(fm.html.includes('tbl-row-del') && fm.html.includes('tbl-row-add'));
+
+  const list = blocks.find((b) => b.type === 'list');
+  assert.ok(list && list.html.includes('continuación indentada'));
+  assert.ok(list.html.includes('<ul>') && list.cleanHtml.includes('Nivel 2 modificado'));
+
+  const code = blocks.find((b) => b.type === 'code');
+  assert.ok(code && code.html.includes('md-code-wrap') && code.html.includes('md-code-lang'));
+  assert.ok(code.html.includes('md-code-diff') && code.html.includes('is-del') && code.html.includes('is-add'));
+  assert.ok(code.cleanHtml && !code.cleanHtml.includes('is-del'));
+
+  // TOC H1-H4
+  const toc = MarkdownVisualDiff.extractToc(blocks, {}, () => false);
+  assert.equal(toc.length, 4);
+  assert.deepEqual(toc.map((t) => t.level), [1, 2, 3, 4]);
+});
+
+test('ProjectLoader 03895bf: detección de renombrado en showcase y modos rápidos 1/2 archivos', () => {
+  const entries = walkDisk(PROYECTOS_DIR, 'proyectos');
+  const ws = ProjectLoader.classifyWorkspaceEntries(entries);
+  const corp = ws.projects.find((p) => p.id === 'documentacion-corporativa');
+
+  const cmp12 = ProjectLoader.computeComparison(corp.iterations[0].textMap, corp.iterations[1].textMap, { includeNonMd: true });
+  const ren = cmp12.files.find((f) => f.status === 'renamed');
+  assert.ok(ren, 'Debe detectar el archivo renombrado en iteracion_1 -> iteracion_2');
+  assert.equal(ren.oldPath, 'protocolo-teletrabajo.md');
+  assert.equal(ren.path, 'politicas/normativa-trabajo-remoto.md');
+  assert.ok(cmp12.stats.renamedFiles >= 1);
+
+  // Single-file virtual workspace
+  const one = ProjectLoader.buildProjectFromSingleFile({ name: 'nota.md', text: '# Hola\nMundo\n' });
+  assert.equal(one.ok, true);
+  assert.equal(one.virtual, true);
+  assert.equal(one.projects[0].iterations.length, 1);
+  assert.equal(one.projects[0].iterations[0].textMap['nota.md'], '# Hola\nMundo\n');
+
+  // Two-file virtual workspace
+  const two = ProjectLoader.buildProjectFromTwoFiles(
+    { name: 'v1.md', text: '# Base\n' },
+    { name: 'v2.md', text: '# Revisada\n' }
+  );
+  assert.equal(two.ok, true);
+  assert.equal(two.virtual, true);
+  assert.equal(two.projects[0].iterations.length, 2);
+});
+
+test('Flujo IA 9c063f6: procedencia origin/round, exportUnifiedDiff y exportCriticMarkup', () => {
+  const mgr = FeedbackManager.createManager({ initialAuthor: 'Elena Torres' });
+  const c1 = mgr.addComment({
+    file: 'doc.md',
+    scope: 'line',
+    side: 'after',
+    lineNumber: 2,
+    category: 'suggestion',
+    text: 'Actualizar valor',
+    suggestion: { originalText: 'semanal', proposedText: 'diaria' }
+  });
+  assert.equal(c1.origin, 'human');
+  const r1 = mgr.addReply(c1.id, { text: 'Propuesta lista en ronda 2.', author: 'Asistente IA', round: 2 });
+  assert.equal(r1.origin, 'ai');
+  assert.equal(r1.round, 2);
+
+  // Unified diff export
+  const oldTxt = '# Doc\nValidación semanal.\n';
+  const newTxt = '# Doc\nValidación diaria.\n';
+  const fileRec = { path: 'politicas/normativa.md', oldPath: 'normativa.md', status: 'renamed', oldText: oldTxt, newText: newTxt };
+  const udiff = DiffEngine.exportUnifiedDiff(fileRec);
+  assert.ok(udiff.includes('--- a/normativa.md'));
+  assert.ok(udiff.includes('+++ b/politicas/normativa.md'));
+  assert.ok(udiff.includes('-Validación semanal.'));
+  assert.ok(udiff.includes('+Validación diaria.'));
+
+  // CriticMarkup export
+  const critic = FeedbackManager.exportCriticMarkup(
+    { path: 'doc.md', oldText: oldTxt, newText: newTxt },
+    mgr.getComments({ onlyRoot: true }),
+    {}
+  );
+  assert.ok(critic.includes('{~~Validación semanal.~>Validación diaria.~~}'));
+  assert.ok(critic.includes('{>>Elena Torres [SUGERENCIA]:'));
+});

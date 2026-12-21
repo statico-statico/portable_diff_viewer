@@ -100,6 +100,8 @@
 .pill-add { background: var(--add-bg); color: var(--add-text); }
 .pill-del { background: var(--del-bg); color: var(--del-text); }
 .pill-mod { background: var(--mod-bg); color: var(--mod-text); }
+.pill-ren { background: var(--cat-question-bg); color: var(--cat-question-fg); }
+.pill-draft { background: var(--accent-soft); color: var(--accent); }
 .pill-eq  { background: var(--surface-2); color: var(--text-muted); }
 .pill-base { background: var(--accent-soft); color: var(--accent); }
 .pill-dirty {

@@ -6,10 +6,17 @@ export default function LandingView({
   onAuthorChange,
   onToggleTheme,
   onWorkspaceLoaded,
+  onVirtualWorkspaceLoaded,
   onError
 }) {
   const inputRef = useRef(null);
+  const singleFileInputRef = useRef(null);
+  const twoBeforeInputRef = useRef(null);
+  const twoAfterInputRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
+  const [showTwoFiles, setShowTwoFiles] = useState(false);
+  const [twoBefore, setTwoBefore] = useState(null);
+  const [twoAfter, setTwoAfter] = useState(null);
 
   async function pickFolder() {
     if (typeof window.showDirectoryPicker === 'function') {
@@ -88,6 +95,28 @@ export default function LandingView({
     if (!files || files.length === 0) return;
     const entries = await ProjectLoader.readFromFileList(files, false);
     onWorkspaceLoaded(entries, null);
+  }
+
+  async function handleSingleDraftFile(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const text = await file.text();
+    const ws = ProjectLoader.buildProjectFromSingleFile({ name: file.name, text });
+    if (onVirtualWorkspaceLoaded) onVirtualWorkspaceLoaded(ws);
+  }
+
+  async function handlePickTwoFile(side, e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const text = await file.text();
+    if (side === 'before') setTwoBefore({ name: file.name, text });
+    else setTwoAfter({ name: file.name, text });
+  }
+
+  function handleRunTwoFiles() {
+    if (!twoBefore || !twoAfter) return;
+    const ws = ProjectLoader.buildProjectFromTwoFiles(twoBefore, twoAfter);
+    if (onVirtualWorkspaceLoaded) onVirtualWorkspaceLoaded(ws);
   }
 
   return (
@@ -184,6 +213,90 @@ export default function LandingView({
           className="hidden"
           onChange={handleFileInput}
         />
+        <input
+          ref={singleFileInputRef}
+          type="file"
+          accept=".md,.markdown,.mdx,.txt,.json,.yml,.yaml"
+          className="hidden"
+          onChange={handleSingleDraftFile}
+        />
+        <input
+          ref={twoBeforeInputRef}
+          type="file"
+          accept=".md,.markdown,.mdx,.txt"
+          className="hidden"
+          onChange={(e) => handlePickTwoFile('before', e)}
+        />
+        <input
+          ref={twoAfterInputRef}
+          type="file"
+          accept=".md,.markdown,.mdx,.txt"
+          className="hidden"
+          onChange={(e) => handlePickTwoFile('after', e)}
+        />
+
+        <div className="landing-quick-actions">
+          <button
+            className="btn btn-sm"
+            type="button"
+            title="Abrir un único archivo Markdown en modo borrador para anotar comentarios"
+            onClick={() => {
+              if (singleFileInputRef.current) {
+                singleFileInputRef.current.value = '';
+                singleFileInputRef.current.click();
+              }
+            }}
+          >
+            📄 Revisar 1 archivo (.md)
+          </button>
+          <button
+            className="btn btn-sm"
+            type="button"
+            title="Comparar dos archivos sueltos (antes vs después) sin crear carpetas"
+            onClick={() => setShowTwoFiles((v) => !v)}
+          >
+            📄↔📄 Comparar 2 archivos
+          </button>
+        </div>
+
+        {showTwoFiles && (
+          <div className="two-files-panel">
+            <span className="folder-chip">Antes: {twoBefore ? twoBefore.name : '(pendiente)'}</span>
+            <button
+              className="btn btn-sm"
+              type="button"
+              onClick={() => {
+                if (twoBeforeInputRef.current) {
+                  twoBeforeInputRef.current.value = '';
+                  twoBeforeInputRef.current.click();
+                }
+              }}
+            >
+              Elegir Antes
+            </button>
+            <span className="folder-chip">Después: {twoAfter ? twoAfter.name : '(pendiente)'}</span>
+            <button
+              className="btn btn-sm"
+              type="button"
+              onClick={() => {
+                if (twoAfterInputRef.current) {
+                  twoAfterInputRef.current.value = '';
+                  twoAfterInputRef.current.click();
+                }
+              }}
+            >
+              Elegir Después
+            </button>
+            <button
+              className="btn btn-sm btn-primary"
+              type="button"
+              disabled={!twoBefore || !twoAfter}
+              onClick={handleRunTwoFiles}
+            >
+              Comparar
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

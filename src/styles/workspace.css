@@ -321,10 +321,16 @@
   flex-shrink: 0;
 }
 .status-M { background: var(--mod-bg); color: var(--mod-text); }
+.status-R { background: var(--cat-question-bg); color: var(--cat-question-fg); }
 .status-A { background: var(--add-bg); color: var(--add-text); }
 .status-D { background: var(--del-bg); color: var(--del-text); }
 .status-U { background: var(--surface-2); color: var(--text-subtle); }
 .status-B { background: var(--accent-soft); color: var(--accent); }
+
+.rename-old-path {
+  color: var(--text-subtle);
+  font-weight: 400;
+}
 
 .file-name {
   flex: 1;

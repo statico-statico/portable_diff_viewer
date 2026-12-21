@@ -371,11 +371,53 @@ function classifyWorkspaceEntries(entries) {
   };
 }
 
+function computeTextSimilarity(aText, bText) {
+  const aTrim = String(aText || '').trim();
+  const bTrim = String(bText || '').trim();
+  if (!aTrim && !bTrim) return 1;
+  if (!aTrim || !bTrim) return 0;
+  if (aTrim === bTrim) return 1;
+  const aSample = aTrim.slice(0, 12000);
+  const bSample = bTrim.slice(0, 12000);
+  const minLen = Math.min(aSample.length, bSample.length);
+  const maxLen = Math.max(aSample.length, bSample.length);
+  if (maxLen > 0 && minLen / maxLen < 0.35) return 0;
+  return DiffEngine.wordDiff(aSample, bSample).similarity;
+}
+
+function buildFileRecord(filePath, status, oldText, newText, ignoreWhitespace, contextLines, extra) {
+  const ops = DiffEngine.diffLines(oldText, newText, { ignoreWhitespace });
+  const annotatedOps = DiffEngine.annotateWordDiffs(ops);
+  let additions = 0;
+  let deletions = 0;
+  for (let j = 0; j < annotatedOps.length; j++) {
+    if (annotatedOps[j].type === 'insert') additions++;
+    else if (annotatedOps[j].type === 'delete') deletions++;
+  }
+  const splitRows = DiffEngine.buildSplitRows(annotatedOps);
+  const rec = {
+    path: filePath,
+    isMarkdown: isMarkdownFile(filePath),
+    status,
+    oldText,
+    newText,
+    additions,
+    deletions,
+    ops: annotatedOps,
+    hunks: DiffEngine.buildHunks(annotatedOps, contextLines),
+    splitRows,
+    splitHunks: DiffEngine.buildSplitHunks(splitRows, contextLines)
+  };
+  if (extra) Object.assign(rec, extra);
+  return rec;
+}
+
 function computeComparison(beforeMap, afterMap, options) {
   const opts = options || {};
   const includeNonMd = Boolean(opts.includeNonMd);
   const ignoreWhitespace = Boolean(opts.ignoreWhitespace);
   const baselineOnly = Boolean(opts.baselineOnly);
+  const detectRenames = opts.detectRenames !== false;
   const contextLines = typeof opts.contextLines === 'number' ? opts.contextLines : 3;
 
   const allPathsSet = Object.create(null);
@@ -389,10 +431,13 @@ function computeComparison(beforeMap, afterMap, options) {
     .sort((a, b) => a.localeCompare(b, 'es'));
 
   const files = [];
+  const deletedCandidates = [];
+  const addedCandidates = [];
   const stats = {
     totalFiles: 0,
     changedFiles: 0,
     modifiedFiles: 0,
+    renamedFiles: 0,
     addedFiles: 0,
     deletedFiles: 0,
     unchangedFiles: 0,
@@ -435,57 +480,207 @@ function computeComparison(beforeMap, afterMap, options) {
 
     const inBefore = Object.prototype.hasOwnProperty.call(beforeMap || {}, filePath);
     const inAfter = Object.prototype.hasOwnProperty.call(afterMap || {}, filePath);
-    const oldText = inBefore ? beforeMap[filePath] : '';
-    const newText = inAfter ? afterMap[filePath] : '';
-
-    const ops = DiffEngine.diffLines(oldText, newText, { ignoreWhitespace });
-    const annotatedOps = DiffEngine.annotateWordDiffs(ops);
-    let additions = 0;
-    let deletions = 0;
-    for (let j = 0; j < annotatedOps.length; j++) {
-      if (annotatedOps[j].type === 'insert') additions++;
-      else if (annotatedOps[j].type === 'delete') deletions++;
+    if (!inBefore && inAfter) {
+      addedCandidates.push(filePath);
+      continue;
+    }
+    if (inBefore && !inAfter) {
+      deletedCandidates.push(filePath);
+      continue;
     }
 
-    let status;
-    if (!inBefore && inAfter) {
-      status = 'added';
-      stats.addedFiles++;
-      stats.changedFiles++;
-    } else if (inBefore && !inAfter) {
-      status = 'deleted';
-      stats.deletedFiles++;
-      stats.changedFiles++;
-    } else if (additions > 0 || deletions > 0) {
-      status = 'modified';
+    const rec = buildFileRecord(filePath, 'unchanged', beforeMap[filePath], afterMap[filePath], ignoreWhitespace, contextLines);
+    if (rec.additions > 0 || rec.deletions > 0) {
+      rec.status = 'modified';
       stats.modifiedFiles++;
       stats.changedFiles++;
     } else {
-      status = 'unchanged';
       stats.unchangedFiles++;
     }
-
     stats.totalFiles++;
-    stats.totalAdditions += additions;
-    stats.totalDeletions += deletions;
+    stats.totalAdditions += rec.additions;
+    stats.totalDeletions += rec.deletions;
+    files.push(rec);
+  }
 
-    const splitRows = DiffEngine.buildSplitRows(annotatedOps);
-    files.push({
-      path: filePath,
-      isMarkdown: isMarkdownFile(filePath),
-      status,
-      oldText,
-      newText,
-      additions,
-      deletions,
-      ops: annotatedOps,
-      hunks: DiffEngine.buildHunks(annotatedOps, contextLines),
-      splitRows,
-      splitHunks: DiffEngine.buildSplitHunks(splitRows, contextLines)
-    });
+  if (!baselineOnly) {
+    const usedDel = new Set();
+    const usedAdd = new Set();
+    if (detectRenames && deletedCandidates.length > 0 && addedCandidates.length > 0) {
+      const pairScores = [];
+      for (let di = 0; di < deletedCandidates.length; di++) {
+        const dPath = deletedCandidates[di];
+        for (let ai = 0; ai < addedCandidates.length; ai++) {
+          const aPath = addedCandidates[ai];
+          if (isMarkdownFile(dPath) !== isMarkdownFile(aPath)) continue;
+          const sim = computeTextSimilarity(beforeMap[dPath], afterMap[aPath]);
+          if (sim >= 0.60) {
+            pairScores.push({ dPath, aPath, sim });
+          }
+        }
+      }
+      pairScores.sort((x, y) => y.sim - x.sim);
+      for (let pi = 0; pi < pairScores.length; pi++) {
+        const cand = pairScores[pi];
+        if (usedDel.has(cand.dPath) || usedAdd.has(cand.aPath)) continue;
+        usedDel.add(cand.dPath);
+        usedAdd.add(cand.aPath);
+        const renRec = buildFileRecord(
+          cand.aPath,
+          'renamed',
+          beforeMap[cand.dPath],
+          afterMap[cand.aPath],
+          ignoreWhitespace,
+          contextLines,
+          { oldPath: cand.dPath, similarity: cand.sim }
+        );
+        stats.renamedFiles++;
+        stats.changedFiles++;
+        stats.totalFiles++;
+        stats.totalAdditions += renRec.additions;
+        stats.totalDeletions += renRec.deletions;
+        files.push(renRec);
+      }
+    }
+
+    for (let d2 = 0; d2 < deletedCandidates.length; d2++) {
+      const dp = deletedCandidates[d2];
+      if (usedDel.has(dp)) continue;
+      const delRec = buildFileRecord(dp, 'deleted', beforeMap[dp], '', ignoreWhitespace, contextLines);
+      stats.deletedFiles++;
+      stats.changedFiles++;
+      stats.totalFiles++;
+      stats.totalDeletions += delRec.deletions;
+      files.push(delRec);
+    }
+
+    for (let a2 = 0; a2 < addedCandidates.length; a2++) {
+      const ap = addedCandidates[a2];
+      if (usedAdd.has(ap)) continue;
+      const addRec = buildFileRecord(ap, 'added', '', afterMap[ap], ignoreWhitespace, contextLines);
+      stats.addedFiles++;
+      stats.changedFiles++;
+      stats.totalFiles++;
+      stats.totalAdditions += addRec.additions;
+      files.push(addRec);
+    }
+
+    files.sort((a, b) => a.path.localeCompare(b.path, 'es'));
   }
 
   return { files, stats };
+}
+
+function buildProjectFromSingleFile(fileObj) {
+  const rawName = normalizePath((fileObj && fileObj.name) || 'documento.md');
+  const text = String((fileObj && fileObj.text) || '');
+  const now = new Date().toISOString();
+  const project = {
+    id: slugifyProjectName(rawName.replace(/\.[^.]+$/, '')),
+    name: rawName,
+    description: 'Revisión rápida de borrador inicial (1 archivo suelto).',
+    meta: {
+      schemaVersion: '2.0',
+      name: rawName,
+      description: 'Revisión rápida de borrador inicial.',
+      createdAt: now
+    },
+    dirSegments: [],
+    sharedAssets: Object.create(null),
+    iterations: [
+      {
+        id: 'iteracion_1',
+        number: 1,
+        meta: {
+          schemaVersion: '2.0',
+          id: 'iteracion_1',
+          number: 1,
+          title: `Borrador · ${rawName}`,
+          status: 'draft',
+          description: 'Archivo cargado en modo rápido sin carpeta base.',
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: ''
+        },
+        textMap: { [rawName]: text },
+        assets: Object.create(null),
+        feedbackJsonEntries: []
+      }
+    ]
+  };
+  return {
+    ok: true,
+    mode: 'single-project',
+    virtual: true,
+    workspaceName: project.name,
+    projects: [project]
+  };
+}
+
+function buildProjectFromTwoFiles(fileA, fileB) {
+  const aName = normalizePath((fileA && fileA.name) || 'antes.md');
+  const bName = normalizePath((fileB && fileB.name) || 'despues.md');
+  const canonicalPath = bName || aName;
+  const label = aName === bName ? canonicalPath : `${aName} → ${bName}`;
+  const now = new Date().toISOString();
+  const project = {
+    id: slugifyProjectName(canonicalPath.replace(/\.[^.]+$/, '')),
+    name: label,
+    description: 'Comparación rápida entre dos archivos sueltos.',
+    meta: {
+      schemaVersion: '2.0',
+      name: label,
+      description: 'Comparación rápida entre dos archivos sueltos.',
+      createdAt: now
+    },
+    dirSegments: [],
+    sharedAssets: Object.create(null),
+    iterations: [
+      {
+        id: 'iteracion_1',
+        number: 1,
+        meta: {
+          schemaVersion: '2.0',
+          id: 'iteracion_1',
+          number: 1,
+          title: `Base · ${aName}`,
+          status: 'archived',
+          description: 'Primer archivo seleccionado.',
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: ''
+        },
+        textMap: { [canonicalPath]: String((fileA && fileA.text) || '') },
+        assets: Object.create(null),
+        feedbackJsonEntries: []
+      },
+      {
+        id: 'iteracion_2',
+        number: 2,
+        meta: {
+          schemaVersion: '2.0',
+          id: 'iteracion_2',
+          number: 2,
+          title: `Actual · ${bName}`,
+          status: 'in_review',
+          description: 'Segundo archivo seleccionado.',
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: ''
+        },
+        textMap: { [canonicalPath]: String((fileB && fileB.text) || '') },
+        assets: Object.create(null),
+        feedbackJsonEntries: []
+      }
+    ]
+  };
+  return {
+    ok: true,
+    mode: 'single-project',
+    virtual: true,
+    workspaceName: project.name,
+    projects: [project]
+  };
 }
 
 function searchContent(files, query, options) {
@@ -986,6 +1181,8 @@ export const ProjectLoader = {
   isValidProjectSlug,
   serializeProjectMeta,
   classifyWorkspaceEntries,
+  buildProjectFromSingleFile,
+  buildProjectFromTwoFiles,
   computeComparison,
   computeFileEvolution,
   searchContent,

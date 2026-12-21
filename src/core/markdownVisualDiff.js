@@ -14,8 +14,8 @@ const ALERT_TYPES = {
 
 function renderAlertBlock(alertKind, bodyHtml, extraClass) {
   const info = ALERT_TYPES[alertKind] || ALERT_TYPES.note;
-  const cls = `md-alert md-alert-${alertKind}${extraClass ? ` ${extraClass}` : ''}`;
-  return `<div class="${cls}"><div class="md-alert-title">${info.icon} ${info.label}</div><div class="md-alert-body">${bodyHtml}</div></div>`;
+  const cls = `md-alert md-alert-${alertKind} md-callout md-callout-${alertKind}${extraClass ? ` ${extraClass}` : ''}`;
+  return `<div class="${cls}"><div class="md-alert-title md-callout-title">${info.icon} ${info.label}</div><div class="md-alert-body md-callout-body">${bodyHtml}</div></div>`;
 }
 
 function escapeHtml(str) {
@@ -218,23 +218,105 @@ function renderInlineMarkdown(rawText, renderCtx) {
   return escaped;
 }
 
+function parseInlineRuns(rawText) {
+  const s = String(rawText == null ? '' : rawText);
+  const runs = [];
+  const re = /`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (m.index > last) {
+      runs.push({ text: s.slice(last, m.index), style: null });
+    }
+    if (m[1] != null) {
+      runs.push({ text: m[1], style: { code: true } });
+    } else if (m[2] != null) {
+      runs.push({ text: m[2], style: { href: sanitizeUrl(m[3]) } });
+    } else if (m[4] != null) {
+      runs.push({ text: m[4], style: { bold: true } });
+    } else if (m[5] != null) {
+      runs.push({ text: m[5], style: { strike: true } });
+    } else if (m[6] != null) {
+      runs.push({ text: m[6], style: { italic: true } });
+    }
+    last = re.lastIndex;
+  }
+  if (last < s.length) {
+    runs.push({ text: s.slice(last), style: null });
+  }
+  return runs;
+}
+
+function tokensFromInlineRuns(runs) {
+  const tokens = [];
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    const words = DiffEngine.tokenizeWords(r.text);
+    const styleKey = r.style
+      ? (r.style.code ? 'c' : r.style.bold ? 'b' : r.style.italic ? 'i' : r.style.strike ? 's' : `a:${r.style.href}`)
+      : '';
+    for (let w = 0; w < words.length; w++) {
+      tokens.push({ word: words[w], style: r.style, styleKey });
+    }
+  }
+  return tokens;
+}
+
+function wrapStyledText(escapedText, style) {
+  if (!style) return escapedText;
+  if (style.code) return `<code>${escapedText}</code>`;
+  if (style.bold) return `<strong>${escapedText}</strong>`;
+  if (style.italic) return `<em>${escapedText}</em>`;
+  if (style.strike) return `<del>${escapedText}</del>`;
+  if (style.href) return `<a href="${style.href}" target="_blank" rel="noopener noreferrer">${escapedText}</a>`;
+  return escapedText;
+}
+
+function renderStyledTokens(tokens) {
+  if (!tokens || tokens.length === 0) return '';
+  const out = [];
+  let grpStyle = tokens[0].style;
+  let grpKey = tokens[0].styleKey;
+  let grpBuf = tokens[0].word;
+  for (let i = 1; i < tokens.length; i++) {
+    if (tokens[i].styleKey === grpKey) {
+      grpBuf += tokens[i].word;
+    } else {
+      out.push(wrapStyledText(escapeHtml(grpBuf), grpStyle));
+      grpStyle = tokens[i].style;
+      grpKey = tokens[i].styleKey;
+      grpBuf = tokens[i].word;
+    }
+  }
+  out.push(wrapStyledText(escapeHtml(grpBuf), grpStyle));
+  return out.join('');
+}
+
 function renderInlineWordDiff(oldRaw, newRaw) {
   const wd = DiffEngine.wordDiff(oldRaw, newRaw);
-  const a = DiffEngine.tokenizeWords(oldRaw);
-  const b = DiffEngine.tokenizeWords(newRaw);
-  const edits = DiffEngine._myersRaw(a, b, (x, y) => x === y);
+  const a = tokensFromInlineRuns(parseInlineRuns(oldRaw));
+  const b = tokensFromInlineRuns(parseInlineRuns(newRaw));
+  const edits = DiffEngine._myersRaw(a, b, (x, y) => x.word === y.word);
   const out = [];
-  let delBuf = '';
-  let insBuf = '';
+  let eqBuf = [];
+  let delBuf = [];
+  let insBuf = [];
+
+  function flushEqual() {
+    if (eqBuf.length > 0) {
+      out.push(renderStyledTokens(eqBuf));
+      eqBuf = [];
+    }
+  }
 
   function flushPending() {
-    if (delBuf) {
-      out.push(`<del class="md-del">${escapeHtml(delBuf)}</del>`);
-      delBuf = '';
+    if (delBuf.length > 0) {
+      out.push(`<del class="md-del">${renderStyledTokens(delBuf)}</del>`);
+      delBuf = [];
     }
-    if (insBuf) {
-      out.push(`<ins class="md-ins">${escapeHtml(insBuf)}</ins>`);
-      insBuf = '';
+    if (insBuf.length > 0) {
+      out.push(`<ins class="md-ins">${renderStyledTokens(insBuf)}</ins>`);
+      insBuf = [];
     }
   }
 
@@ -242,13 +324,16 @@ function renderInlineWordDiff(oldRaw, newRaw) {
     const ed = edits[i];
     if (ed.type === 'equal') {
       flushPending();
-      out.push(escapeHtml(a[ed.aIndex]));
+      eqBuf.push(b[ed.bIndex]);
     } else if (ed.type === 'delete') {
-      delBuf += a[ed.aIndex];
+      flushEqual();
+      delBuf.push(a[ed.aIndex]);
     } else {
-      insBuf += b[ed.bIndex];
+      flushEqual();
+      insBuf.push(b[ed.bIndex]);
     }
   }
+  flushEqual();
   flushPending();
   return { html: out.join(''), similarity: wd.similarity };
 }
@@ -264,12 +349,54 @@ function parseTableRow(line) {
   return trimmed.split('|').map((c) => c.trim());
 }
 
+function parseFrontmatterFields(fmLines) {
+  const fields = [];
+  for (let i = 0; i < fmLines.length; i++) {
+    const ln = fmLines[i];
+    if (!ln.trim() || /^\s*#/.test(ln)) continue;
+    const kv = ln.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+    if (kv) {
+      fields.push({ key: kv[1], value: kv[2].trim() });
+    } else if (fields.length > 0) {
+      const prev = fields[fields.length - 1];
+      prev.value = prev.value ? `${prev.value} ${ln.trim()}` : ln.trim();
+    }
+  }
+  return fields;
+}
+
 function parseMarkdownBlocks(md) {
   const norm = DiffEngine.normalizeLineEndings(md);
   if (!norm.trim()) return [];
   const lines = norm.split('\n');
   const blocks = [];
   let i = 0;
+
+  // YAML Frontmatter (only at start of document)
+  if (lines.length >= 3 && lines[0].trim() === '---') {
+    let fmEnd = -1;
+    let hasKv = false;
+    const maxScan = Math.min(lines.length - 1, 100);
+    for (let fi = 1; fi <= maxScan; fi++) {
+      const tLine = lines[fi].trim();
+      if (tLine === '---' || tLine === '...') {
+        fmEnd = fi;
+        break;
+      }
+      if (/^[A-Za-z0-9_.-]+\s*:/.test(lines[fi])) hasKv = true;
+    }
+    if (fmEnd > 1 && hasKv) {
+      const fmBody = lines.slice(1, fmEnd);
+      blocks.push({
+        type: 'frontmatter',
+        fields: parseFrontmatterFields(fmBody),
+        raw: lines.slice(0, fmEnd + 1).join('\n'),
+        startLine: 1,
+        endLine: fmEnd + 1
+      });
+      i = fmEnd + 1;
+    }
+  }
 
   while (i < lines.length) {
     const line = lines[i];
@@ -377,22 +504,45 @@ function parseMarkdownBlocks(md) {
       continue;
     }
 
-    const listMatch = line.match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
+    const listMatch = line.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
     if (listMatch) {
-      const ordered = /^\d+\./.test(listMatch[1]);
+      const ordered = /^\d+\./.test(listMatch[2]);
       const items = [];
+      const itemMeta = [];
       const listRaw = [];
       while (i < lines.length) {
-        const lm = lines[i].match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
-        if (!lm) break;
-        listRaw.push(lines[i]);
-        items.push(lm[2]);
-        i++;
+        const curLn = lines[i];
+        const lm = curLn.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
+        if (lm) {
+          const indent = lm[1].replace(/\t/g, '  ').length;
+          const itemOrd = /^\d+\./.test(lm[2]);
+          listRaw.push(curLn);
+          items.push(lm[3]);
+          itemMeta.push({ indent, ordered: itemOrd, text: lm[3] });
+          i++;
+          continue;
+        }
+        if (
+          curLn.trim() &&
+          /^\s{2,}\S/.test(curLn) &&
+          itemMeta.length > 0 &&
+          !/^\s*```/.test(curLn) &&
+          !/^\s*>/.test(curLn)
+        ) {
+          const cont = curLn.trim();
+          listRaw.push(curLn);
+          items[items.length - 1] += ` ${cont}`;
+          itemMeta[itemMeta.length - 1].text += ` ${cont}`;
+          i++;
+          continue;
+        }
+        break;
       }
       blocks.push({
         type: 'list',
         ordered,
         items,
+        itemMeta,
         raw: listRaw.join('\n'),
         startLine,
         endLine: i
@@ -439,8 +589,52 @@ function renderCheckboxOrInline(itemText, renderCtx) {
   return renderInlineMarkdown(itemText, renderCtx);
 }
 
+function renderListNodes(itemObjs, startIdx, baseIndent, isOrdered, renderCtx, extraClass, renderItemHtmlFn) {
+  const tag = isOrdered ? 'ol' : 'ul';
+  const cls = extraClass ? ` class="${extraClass}"` : '';
+  let html = `<${tag}${cls}>`;
+  let i = startIdx;
+  let openedLi = false;
+  while (i < itemObjs.length) {
+    const cur = itemObjs[i];
+    if (cur.indent < baseIndent) break;
+    if (cur.indent > baseIndent) {
+      const sub = renderListNodes(itemObjs, i, cur.indent, cur.ordered, renderCtx, '', renderItemHtmlFn);
+      if (!openedLi) { html += '<li>'; openedLi = true; }
+      html += sub.html;
+      i = sub.nextIdx;
+      continue;
+    }
+    if (openedLi) { html += '</li>'; openedLi = false; }
+    html += `<li>${renderItemHtmlFn(cur, renderCtx)}`;
+    openedLi = true;
+    i++;
+  }
+  if (openedLi) html += '</li>';
+  html += `</${tag}>`;
+  return { html, nextIdx: i };
+}
+
+function renderFrontmatterHtml(fields) {
+  const rows = (fields || [])
+    .map((f) => `<tr><th>${escapeHtml(f.key)}</th><td>${escapeHtml(f.value)}</td></tr>`)
+    .join('');
+  return `<div class="md-frontmatter"><div class="md-frontmatter-title">YAML Frontmatter</div><table class="md-table md-frontmatter-table"><tbody>${rows}</tbody></table></div>`;
+}
+
+function renderCodeBlockHtml(lang, codeHtml, extraClass, isDiff) {
+  const cls = extraClass ? ` class="${extraClass}"` : '';
+  const preCls = isDiff ? ' class="md-code-diff"' : '';
+  const inner = `<pre${preCls}><code${cls}>${codeHtml}</code></pre>`;
+  if (!lang) return inner;
+  return `<div class="md-code-wrap"><div class="md-code-lang">${escapeHtml(lang)}</div>${inner}</div>`;
+}
+
 function renderSingleBlock(block, extraClass, renderCtx) {
   const cls = extraClass ? ` class="${extraClass}"` : '';
+  if (block.type === 'frontmatter') {
+    return renderFrontmatterHtml(block.fields);
+  }
   if (block.type === 'heading') {
     const lvl = Math.min(6, Math.max(1, block.level));
     return `<h${lvl}${cls}>${renderInlineMarkdown(block.text, renderCtx)}</h${lvl}>`;
@@ -458,12 +652,19 @@ function renderSingleBlock(block, extraClass, renderCtx) {
     return '<hr>';
   }
   if (block.type === 'code') {
-    return `<pre><code${cls}>${escapeHtml(block.code)}</code></pre>`;
+    return renderCodeBlockHtml(block.lang, escapeHtml(block.code), extraClass, false);
   }
   if (block.type === 'list') {
-    const tag = block.ordered ? 'ol' : 'ul';
-    const lis = block.items.map((it) => `<li>${renderCheckboxOrInline(it, renderCtx)}</li>`).join('');
-    return `<${tag}${cls}>${lis}</${tag}>`;
+    const metaList = block.itemMeta && block.itemMeta.length === block.items.length
+      ? block.itemMeta
+      : block.items.map((it) => ({ indent: 0, ordered: block.ordered, text: it }));
+    if (metaList.length === 0) {
+      const emptyTag = block.ordered ? 'ol' : 'ul';
+      return `<${emptyTag}${cls}></${emptyTag}>`;
+    }
+    return renderListNodes(metaList, 0, metaList[0].indent, block.ordered, renderCtx, extraClass, (item, ctx) =>
+      renderCheckboxOrInline(item.text, ctx)
+    ).html;
   }
   if (block.type === 'table') {
     const ths = block.header.map((h) => `<th>${renderInlineMarkdown(h, renderCtx)}</th>`).join('');
@@ -562,42 +763,121 @@ function diffTables(oldTable, newTable, renderCtx) {
 function diffLists(oldList, newList, renderCtx) {
   const ctxBefore = Object.assign({}, renderCtx || {}, { side: 'before' });
   const ctxAfter = Object.assign({}, renderCtx || {}, { side: 'after' });
-  const tag = newList.ordered ? 'ol' : 'ul';
+  const oldMeta = oldList.itemMeta && oldList.itemMeta.length === oldList.items.length
+    ? oldList.itemMeta
+    : oldList.items.map((it) => ({ indent: 0, ordered: oldList.ordered, text: it }));
+  const newMeta = newList.itemMeta && newList.itemMeta.length === newList.items.length
+    ? newList.itemMeta
+    : newList.items.map((it) => ({ indent: 0, ordered: newList.ordered, text: it }));
   const edits = DiffEngine._myersRaw(oldList.items, newList.items, (a, b) => a === b);
-  const lis = [];
+  const nodes = [];
   let idx = 0;
   while (idx < edits.length) {
     const ed = edits[idx];
     if (ed.type === 'equal') {
-      lis.push(`<li>${renderCheckboxOrInline(newList.items[ed.bIndex], ctxAfter)}</li>`);
+      const eqMeta = newMeta[ed.bIndex];
+      nodes.push({
+        indent: eqMeta.indent,
+        ordered: eqMeta.ordered,
+        html: renderCheckboxOrInline(newList.items[ed.bIndex], ctxAfter)
+      });
       idx++;
     } else if (ed.type === 'delete') {
-      const dels = [];
-      const inss = [];
-      while (idx < edits.length && edits[idx].type === 'delete') { dels.push(oldList.items[edits[idx].aIndex]); idx++; }
-      while (idx < edits.length && edits[idx].type === 'insert') { inss.push(newList.items[edits[idx].bIndex]); idx++; }
-      const pairs = Math.min(dels.length, inss.length);
+      const delIndices = [];
+      const insIndices = [];
+      while (idx < edits.length && edits[idx].type === 'delete') { delIndices.push(edits[idx].aIndex); idx++; }
+      while (idx < edits.length && edits[idx].type === 'insert') { insIndices.push(edits[idx].bIndex); idx++; }
+      const pairs = Math.min(delIndices.length, insIndices.length);
       for (let p = 0; p < pairs; p++) {
-        const wd = renderInlineWordDiff(dels[p], inss[p]);
+        const di = delIndices[p];
+        const ii = insIndices[p];
+        const wd = renderInlineWordDiff(oldList.items[di], newList.items[ii]);
         if (wd.similarity >= 0.3) {
-          lis.push(`<li>${wd.html}</li>`);
+          nodes.push({ indent: newMeta[ii].indent, ordered: newMeta[ii].ordered, html: wd.html });
         } else {
-          lis.push(`<li><del class="md-del">${renderCheckboxOrInline(dels[p], ctxBefore)}</del></li>`);
-          lis.push(`<li><ins class="md-ins">${renderCheckboxOrInline(inss[p], ctxAfter)}</ins></li>`);
+          nodes.push({
+            indent: oldMeta[di].indent,
+            ordered: oldMeta[di].ordered,
+            html: `<del class="md-del">${renderCheckboxOrInline(oldList.items[di], ctxBefore)}</del>`
+          });
+          nodes.push({
+            indent: newMeta[ii].indent,
+            ordered: newMeta[ii].ordered,
+            html: `<ins class="md-ins">${renderCheckboxOrInline(newList.items[ii], ctxAfter)}</ins>`
+          });
         }
       }
-      for (let p2 = pairs; p2 < dels.length; p2++) {
-        lis.push(`<li><del class="md-del">${renderCheckboxOrInline(dels[p2], ctxBefore)}</del></li>`);
+      for (let p2 = pairs; p2 < delIndices.length; p2++) {
+        const di2 = delIndices[p2];
+        nodes.push({
+          indent: oldMeta[di2].indent,
+          ordered: oldMeta[di2].ordered,
+          html: `<del class="md-del">${renderCheckboxOrInline(oldList.items[di2], ctxBefore)}</del>`
+        });
       }
-      for (let p3 = pairs; p3 < inss.length; p3++) {
-        lis.push(`<li><ins class="md-ins">${renderCheckboxOrInline(inss[p3], ctxAfter)}</ins></li>`);
+      for (let p3 = pairs; p3 < insIndices.length; p3++) {
+        const ii2 = insIndices[p3];
+        nodes.push({
+          indent: newMeta[ii2].indent,
+          ordered: newMeta[ii2].ordered,
+          html: `<ins class="md-ins">${renderCheckboxOrInline(newList.items[ii2], ctxAfter)}</ins>`
+        });
       }
     } else {
-      lis.push(`<li><ins class="md-ins">${renderCheckboxOrInline(newList.items[ed.bIndex], ctxAfter)}</ins></li>`);
+      const insMeta = newMeta[ed.bIndex];
+      nodes.push({
+        indent: insMeta.indent,
+        ordered: insMeta.ordered,
+        html: `<ins class="md-ins">${renderCheckboxOrInline(newList.items[ed.bIndex], ctxAfter)}</ins>`
+      });
       idx++;
     }
   }
-  return `<${tag}>${lis.join('')}</${tag}>`;
+  if (nodes.length === 0) {
+    const emptyTag = newList.ordered ? 'ol' : 'ul';
+    return `<${emptyTag}></${emptyTag}>`;
+  }
+  return renderListNodes(nodes, 0, nodes[0].indent, newList.ordered, renderCtx, '', (n) => n.html).html;
+}
+
+function diffFrontmatter(oldFm, newFm) {
+  const oldMap = Object.create(null);
+  const newMap = Object.create(null);
+  const keys = [];
+  (oldFm.fields || []).forEach((f) => {
+    oldMap[f.key] = f.value;
+    if (keys.indexOf(f.key) === -1) keys.push(f.key);
+  });
+  (newFm.fields || []).forEach((f) => {
+    newMap[f.key] = f.value;
+    if (keys.indexOf(f.key) === -1) keys.push(f.key);
+  });
+  const rows = keys.map((k) => {
+    const inOld = Object.prototype.hasOwnProperty.call(oldMap, k);
+    const inNew = Object.prototype.hasOwnProperty.call(newMap, k);
+    if (!inOld && inNew) {
+      return `<tr class="tbl-row-add"><th>${escapeHtml(k)}</th><td><ins class="md-ins">${escapeHtml(newMap[k])}</ins></td></tr>`;
+    }
+    if (inOld && !inNew) {
+      return `<tr class="tbl-row-del"><th>${escapeHtml(k)}</th><td><del class="md-del">${escapeHtml(oldMap[k])}</del></td></tr>`;
+    }
+    if (oldMap[k] !== newMap[k]) {
+      return `<tr><th>${escapeHtml(k)}</th><td class="tbl-cell-mod">${renderInlineWordDiff(oldMap[k], newMap[k]).html}</td></tr>`;
+    }
+    return `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(newMap[k])}</td></tr>`;
+  }).join('');
+  return `<div class="md-frontmatter"><div class="md-frontmatter-title">YAML Frontmatter</div><table class="md-table md-frontmatter-table"><tbody>${rows}</tbody></table></div>`;
+}
+
+function diffCodeBlock(oldBlk, newBlk) {
+  const ops = DiffEngine.diffLines(oldBlk.code || '', newBlk.code || '');
+  const linesHtml = ops.map((op) => {
+    if (op.type === 'delete') return `<span class="md-code-line is-del">- ${escapeHtml(op.text)}</span>`;
+    if (op.type === 'insert') return `<span class="md-code-line is-add">+ ${escapeHtml(op.text)}</span>`;
+    return `<span class="md-code-line is-eq">  ${escapeHtml(op.text)}</span>`;
+  }).join('\n');
+  const lang = newBlk.lang || oldBlk.lang || '';
+  return renderCodeBlockHtml(lang, linesHtml, '', true);
 }
 
 function renderImageDiffGrid(oldBlk, newBlk, renderCtx) {
@@ -619,6 +899,9 @@ function renderModifiedBlockPair(oldBlk, newBlk, renderCtx) {
   ) {
     return renderImageDiffGrid(oldBlk, newBlk, renderCtx);
   }
+  if (oldBlk.type === 'frontmatter' && newBlk.type === 'frontmatter') {
+    return diffFrontmatter(oldBlk, newBlk);
+  }
   if (oldBlk.type === 'heading' && newBlk.type === 'heading') {
     const lvl = Math.min(6, Math.max(1, newBlk.level));
     return `<h${lvl}>${renderInlineWordDiff(oldBlk.text, newBlk.text).html}</h${lvl}>`;
@@ -639,7 +922,7 @@ function renderModifiedBlockPair(oldBlk, newBlk, renderCtx) {
     return diffLists(oldBlk, newBlk, renderCtx);
   }
   if (oldBlk.type === 'code' && newBlk.type === 'code') {
-    return `<pre><code>${renderInlineWordDiff(oldBlk.code, newBlk.code).html}</code></pre>`;
+    return diffCodeBlock(oldBlk, newBlk);
   }
   const ctxBefore = Object.assign({}, renderCtx || {}, { side: 'before' });
   const ctxAfter = Object.assign({}, renderCtx || {}, { side: 'after' });
@@ -658,16 +941,22 @@ function diffMarkdownBlocks(oldMd, newMd, renderCtx) {
   // Baseline-only mode: clean rendered Markdown without diff highlights
   if (ctx.baselineOnly) {
     const blocks = parseMarkdownBlocks(newMd);
-    return blocks.map((nb, idx) => ({
-      blockIndex: idx,
-      status: 'equal',
-      type: nb.type,
-      side: 'after',
-      startLine: nb.startLine,
-      endLine: nb.endLine,
-      excerpt: makeExcerpt(nb),
-      html: renderSingleBlock(nb, '', ctxAfter)
-    }));
+    return blocks.map((nb, idx) => {
+      const singleHtml = renderSingleBlock(nb, '', ctxAfter);
+      return {
+        blockIndex: idx,
+        status: 'equal',
+        type: nb.type,
+        level: nb.level || null,
+        text: nb.type === 'heading' ? nb.text : undefined,
+        side: 'after',
+        startLine: nb.startLine,
+        endLine: nb.endLine,
+        excerpt: makeExcerpt(nb),
+        html: singleHtml,
+        cleanHtml: singleHtml
+      };
+    });
   }
 
   const oldBlocks = parseMarkdownBlocks(oldMd);
@@ -687,15 +976,19 @@ function diffMarkdownBlocks(oldMd, newMd, renderCtx) {
       const obEq = oldBlocks[ed.aIndex];
       const nb = newBlocks[ed.bIndex];
       const assetChanged = hasChangedImageAsset(nb.raw, ctx);
+      const singleHtml = renderSingleBlock(nb, '', ctxAfter);
       out.push({
         blockIndex: blkIndex++,
         status: assetChanged ? 'modified' : 'equal',
         type: nb.type,
+        level: nb.level || null,
+        text: nb.type === 'heading' ? nb.text : undefined,
         side: 'after',
         startLine: nb.startLine,
         endLine: nb.endLine,
         excerpt: makeExcerpt(nb),
-        html: assetChanged ? renderImageDiffGrid(obEq, nb, ctx) : renderSingleBlock(nb, '', ctxAfter)
+        html: assetChanged ? renderImageDiffGrid(obEq, nb, ctx) : singleHtml,
+        cleanHtml: singleHtml
       });
       i++;
     } else if (ed.type === 'delete') {
@@ -765,24 +1058,31 @@ function diffMarkdownBlocks(oldMd, newMd, renderCtx) {
             blockIndex: blkIndex++,
             status: 'deleted',
             type: ob.type,
+            level: ob.level || null,
+            text: ob.type === 'heading' ? ob.text : undefined,
             side: 'before',
             startLine: ob.startLine,
             endLine: ob.endLine,
             excerpt: makeExcerpt(ob),
-            html: renderSingleBlock(ob, 'md-deleted-text', ctxBefore)
+            html: renderSingleBlock(ob, 'md-deleted-text', ctxBefore),
+            cleanHtml: ''
           });
         }
         while (jc < jStop) {
           const ab = inss[jc++];
+          const addHtml = renderSingleBlock(ab, '', ctxAfter);
           out.push({
             blockIndex: blkIndex++,
             status: 'added',
             type: ab.type,
+            level: ab.level || null,
+            text: ab.type === 'heading' ? ab.text : undefined,
             side: 'after',
             startLine: ab.startLine,
             endLine: ab.endLine,
             excerpt: makeExcerpt(ab),
-            html: renderSingleBlock(ab, '', ctxAfter)
+            html: addHtml,
+            cleanHtml: addHtml
           });
         }
         if (mp < matchedPairs.length) {
@@ -792,26 +1092,33 @@ function diffMarkdownBlocks(oldMd, newMd, renderCtx) {
             blockIndex: blkIndex++,
             status: 'modified',
             type: mnb.type,
+            level: mnb.level || null,
+            text: mnb.type === 'heading' ? mnb.text : undefined,
             side: 'after',
             startLine: mnb.startLine,
             endLine: mnb.endLine,
             oldStartLine: mob.startLine,
             excerpt: makeExcerpt(mnb),
-            html: renderModifiedBlockPair(mob, mnb, ctx)
+            html: renderModifiedBlockPair(mob, mnb, ctx),
+            cleanHtml: renderSingleBlock(mnb, '', ctxAfter)
           });
         }
       }
     } else {
       const addBlk = newBlocks[ed.bIndex];
+      const addBlkHtml = renderSingleBlock(addBlk, '', ctxAfter);
       out.push({
         blockIndex: blkIndex++,
         status: 'added',
         type: addBlk.type,
+        level: addBlk.level || null,
+        text: addBlk.type === 'heading' ? addBlk.text : undefined,
         side: 'after',
         startLine: addBlk.startLine,
         endLine: addBlk.endLine,
         excerpt: makeExcerpt(addBlk),
-        html: renderSingleBlock(addBlk, '', ctxAfter)
+        html: addBlkHtml,
+        cleanHtml: addBlkHtml
       });
       i++;
     }
@@ -867,6 +1174,43 @@ function buildVisualHunks(blocks, contextBlocks) {
   return items;
 }
 
+function extractToc(blocks, commentsByBlock, isResolvedFn) {
+  const entries = [];
+  let cur = null;
+  const list = blocks || [];
+  const byBlk = commentsByBlock || {};
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    if (b.type === 'heading' && b.status !== 'deleted') {
+      const level = b.level || 1;
+      if (level <= 4) {
+        cur = {
+          blockIndex: b.blockIndex,
+          level,
+          text: b.text || String(b.excerpt || '').replace(/^#{1,6}\s+/, '').trim(),
+          startLine: b.startLine,
+          hasChanges: b.status !== 'equal',
+          openComments: 0,
+          blockers: 0
+        };
+        entries.push(cur);
+      }
+    } else if (cur && b.status !== 'equal') {
+      cur.hasChanges = true;
+    }
+    if (cur) {
+      const bComments = byBlk[b.blockIndex] || [];
+      for (let j = 0; j < bComments.length; j++) {
+        const cm = bComments[j];
+        if (typeof isResolvedFn === 'function' && isResolvedFn(cm.id)) continue;
+        cur.openComments++;
+        if (cm.category === 'blocker') cur.blockers++;
+      }
+    }
+  }
+  return entries;
+}
+
 export const MarkdownVisualDiff = {
   escapeHtml,
   sanitizeUrl,
@@ -876,5 +1220,6 @@ export const MarkdownVisualDiff = {
   parseMarkdownBlocks,
   diffTables,
   diffMarkdownBlocks,
-  buildVisualHunks
+  buildVisualHunks,
+  extractToc
 };

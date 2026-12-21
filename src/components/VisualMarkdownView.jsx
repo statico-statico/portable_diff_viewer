@@ -29,6 +29,7 @@ function collectSelectableTextNodes(rootEl, skipDel) {
 function VisualBlock({
   file,
   blk,
+  cleanMode,
   blkComments,
   expanded,
   openComposer,
@@ -41,6 +42,7 @@ function VisualBlock({
 }) {
   const contentRef = useRef(null);
   const statusTag = { equal: '', modified: 'Modificado', added: 'Añadido', deleted: 'Eliminado' };
+  const renderedHtml = cleanMode ? (blk.cleanHtml != null ? blk.cleanHtml : blk.html) : blk.html;
 
   const blkTarget = {
     scope: 'block',
@@ -56,7 +58,7 @@ function VisualBlock({
     const contentEl = contentRef.current;
     if (!contentEl) return;
     // Reset HTML cleanly before injecting quote marks
-    contentEl.innerHTML = blk.html;
+    contentEl.innerHTML = renderedHtml;
 
     const quoted = (blkComments || []).filter((c) => c.anchor && c.anchor.quote && c.anchor.quote.exact);
     if (quoted.length === 0) return;
@@ -136,9 +138,9 @@ function VisualBlock({
         }
       }
     });
-  }, [blk.html, blk.status, blkComments, threadKey, commentActions.isCommentResolved, onExpandThread]);
+  }, [renderedHtml, blk.status, blkComments, threadKey, commentActions.isCommentResolved, onExpandThread]);
 
-  const cls = `md-block-wrap${blk.status !== 'equal' ? ` blk-${blk.status} change-anchor` : ''}`;
+  const cls = `md-block-wrap${!cleanMode && blk.status !== 'equal' ? ` blk-${blk.status} change-anchor` : ''}`;
 
   return (
     <div
@@ -150,7 +152,7 @@ function VisualBlock({
     >
       <div className="md-block-toolbar">
         <span className="blk-tag">
-          {statusTag[blk.status] ? `${statusTag[blk.status]} · L${blk.startLine}` : `L${blk.startLine}`}
+          {!cleanMode && statusTag[blk.status] ? `${statusTag[blk.status]} · L${blk.startLine}` : `L${blk.startLine}`}
         </span>
         <div className="blk-actions-right">
           {blkComments.length > 0 && (
@@ -216,6 +218,7 @@ export default function VisualMarkdownView({
   beforeLabel,
   afterLabel,
   baselineOnly,
+  visualSubmode,
   fullContext,
   fileComments,
   relocMap,
@@ -229,6 +232,7 @@ export default function VisualMarkdownView({
   onOpenComposer,
   onImageClick
 }) {
+  const cleanMode = visualSubmode === 'clean';
   const blocks = useMemo(
     () => MarkdownVisualDiff.diffMarkdownBlocks(file.oldText, file.newText, {
       docPath: file.path,
@@ -247,6 +251,18 @@ export default function VisualMarkdownView({
     [blocks, fileComments]
   );
 
+  const [tocOpen, setTocOpen] = useState(true);
+
+  const visibleBlocks = useMemo(
+    () => (cleanMode ? blocks.filter((b) => b.status !== 'deleted') : blocks),
+    [blocks, cleanMode]
+  );
+
+  const tocItems = useMemo(() => {
+    const raw = MarkdownVisualDiff.extractToc(visibleBlocks, commentsByBlock, commentActions.isCommentResolved);
+    return raw.length >= 2 ? raw : [];
+  }, [visibleBlocks, commentsByBlock, commentActions.isCommentResolved]);
+
   if (blocks.length === 0) {
     return (
       <div className="md-visual-container md-rendered">
@@ -255,50 +271,9 @@ export default function VisualMarkdownView({
     );
   }
 
-  const [tocOpen, setTocOpen] = useState(true);
-
-  const items = fullContext || baselineOnly
-    ? blocks.map((b) => ({ type: 'block', block: b }))
-    : MarkdownVisualDiff.buildVisualHunks(blocks, 1);
-
-  const tocItems = useMemo(() => {
-    const headings = [];
-    for (let i = 0; i < blocks.length; i++) {
-      const b = blocks[i];
-      if (b.type !== 'heading') continue;
-      const lvlMatch = b.html.match(/^<h([1-3])/i);
-      const level = lvlMatch ? Number(lvlMatch[1]) : 9;
-      if (level > 3) continue;
-      const text = b.excerpt.replace(/^#{1,6}\s+/, '').trim() || `Sección L${b.startLine}`;
-      headings.push({
-        blockIndex: b.blockIndex,
-        level,
-        text,
-        startLine: b.startLine,
-        hasChanges: b.status !== 'equal',
-        openComments: 0,
-        hasBlocker: false
-      });
-    }
-    if (headings.length < 2) return [];
-
-    for (let h = 0; h < headings.length; h++) {
-      const startBlk = headings[h].blockIndex;
-      const endBlk = h + 1 < headings.length ? headings[h + 1].blockIndex : blocks.length;
-      for (let bi = startBlk; bi < endBlk; bi++) {
-        const blk = blocks[bi];
-        if (blk && blk.status !== 'equal') headings[h].hasChanges = true;
-        const cs = commentsByBlock[blk.blockIndex] || [];
-        for (let ci = 0; ci < cs.length; ci++) {
-          if (!commentActions.isCommentResolved(cs[ci].id)) {
-            headings[h].openComments++;
-            if (cs[ci].category === 'blocker') headings[h].hasBlocker = true;
-          }
-        }
-      }
-    }
-    return headings;
-  }, [blocks, commentsByBlock, commentActions.isCommentResolved]);
+  const items = fullContext || baselineOnly || cleanMode
+    ? visibleBlocks.map((b) => ({ type: 'block', block: b }))
+    : MarkdownVisualDiff.buildVisualHunks(visibleBlocks, 1);
 
   function jumpToHeading(blockIndex) {
     const parentHunk = items.find(
@@ -345,8 +320,8 @@ export default function VisualMarkdownView({
                     <span>{item.text}</span>
                   </span>
                   {item.openComments > 0 && (
-                    <span className={`toc-comment-pill${item.hasBlocker ? ' has-blocker' : ''}`}>
-                      {item.hasBlocker ? '🔴 ' : '💬 '}{item.openComments}
+                    <span className={`toc-comment-pill${item.blockers > 0 ? ' has-blocker' : ''}`}>
+                      {item.blockers > 0 ? '🔴 ' : '💬 '}{item.openComments}
                     </span>
                   )}
                 </button>
@@ -365,6 +340,7 @@ export default function VisualMarkdownView({
               key={blk.blockIndex}
               file={file}
               blk={blk}
+              cleanMode={cleanMode}
               blkComments={commentsByBlock[blk.blockIndex] || []}
               expanded={expandedThreads.has(tKey)}
               openComposer={openComposer}
@@ -387,6 +363,7 @@ export default function VisualMarkdownView({
                 key={blk.blockIndex}
                 file={file}
                 blk={blk}
+                cleanMode={cleanMode}
                 blkComments={commentsByBlock[blk.blockIndex] || []}
                 expanded={expandedThreads.has(tKey)}
                 openComposer={openComposer}

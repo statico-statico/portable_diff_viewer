@@ -77,11 +77,14 @@ export default function CommentCard({
     setReplyText('');
   }
 
+  const isAiOrigin = comment.origin === 'ai';
   return (
-    <div className={`comment-card${isResolved ? ' is-resolved' : ''}`}>
+    <div className={`comment-card${isResolved ? ' is-resolved' : ''}${isAiOrigin ? ' is-ai' : ''}`}>
       <div className="comment-head">
         <div className="comment-meta">
           <span className={`cat-badge ${catInfo.cls}`}>{catInfo.label}</span>
+          {isAiOrigin && <span className="origin-badge is-ai">🤖 IA</span>}
+          {comment.round && <span className="round-badge">Ronda {comment.round}</span>}
           <strong>{comment.author}</strong>
           <span style={{ color: 'var(--text-subtle)' }}>
             {comment.lineNumber ? `Línea ${comment.lineNumber}` : 'Archivo'}
@@ -193,32 +196,43 @@ export default function CommentCard({
         </>
       )}
 
+      {!isResolved && replies.length > 0 && replies[replies.length - 1].origin === 'ai' && (
+        <div className="ai-pending-banner">
+          🤖 Respondido por IA — verifica el cambio y marca ✓ Resuelto
+        </div>
+      )}
+
       {(replies.length > 0 || isReplying) && (
         <div className="comment-replies">
-          {replies.map((rp) => (
-            <div key={rp.id} className="reply-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                <span>
-                  <strong>{rp.author}</strong>{' '}
-                  <span style={{ fontSize: 11, color: 'var(--text-subtle)' }}>respondió</span>
-                  {rp.inheritedFrom && (
-                    <span className="inherited-badge" style={{ marginLeft: 5, fontSize: 10 }}>
-                      {rp.inheritedFrom}
-                    </span>
-                  )}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ padding: '1px 6px', fontSize: 11 }}
-                  onClick={() => onDelete(rp.id)}
-                >
-                  Eliminar
-                </button>
+          {replies.map((rp) => {
+            const rpIsAi = rp.origin === 'ai';
+            return (
+              <div key={rp.id} className={`reply-card${rpIsAi ? ' is-ai' : ''}`}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                    <strong>{rp.author}</strong>
+                    {rpIsAi && <span className="origin-badge is-ai">🤖 IA</span>}
+                    {rp.round && <span className="round-badge">Ronda {rp.round}</span>}
+                    <span style={{ fontSize: 11, color: 'var(--text-subtle)' }}>respondió</span>
+                    {rp.inheritedFrom && (
+                      <span className="inherited-badge" style={{ marginLeft: 3, fontSize: 10 }}>
+                        {rp.inheritedFrom}
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '1px 6px', fontSize: 11 }}
+                    onClick={() => onDelete(rp.id)}
+                  >
+                    Eliminar
+                  </button>
+                </div>
+                <div style={{ whiteSpace: 'pre-wrap' }}>{rp.text}</div>
               </div>
-              <div style={{ whiteSpace: 'pre-wrap' }}>{rp.text}</div>
-            </div>
-          ))}
+            );
+          })}
 
           {isReplying && (
             <div className="comment-composer">

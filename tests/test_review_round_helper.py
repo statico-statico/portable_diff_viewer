@@ -158,6 +158,200 @@ class TestReviewRoundHelper(unittest.TestCase):
         self.assertTrue(self.helper._is_within_dir(base, inside))
         self.assertFalse(self.helper._is_within_dir(base, outside))
 
+    def test_apply_suggestions_dry_run_apply_and_edge_cases(self) -> None:
+        iter2 = self.project_dir / "iteracion_2"
+        doc_path = iter2 / "doc-sug.md"
+        doc_path.write_text("# Guía\n\nRevisión semanal de enlaces.\nRepetido Repetido\n", encoding="utf-8")
+
+        fb_file = iter2 / "feedback" / "feedback_sug_test.json"
+        fb_payload = {
+            "schemaVersion": "1.2",
+            "reviewer": "Elena Torres",
+            "comments": [
+                {
+                    "id": "cmt_sug_ok",
+                    "file": "doc-sug.md",
+                    "scope": "line",
+                    "side": "after",
+                    "lineNumber": 3,
+                    "category": "suggestion",
+                    "author": "Elena Torres",
+                    "text": "Cambiar cadencia",
+                    "suggestion": {
+                        "originalText": "semanal de enlaces",
+                        "proposedText": "diaria automática de enlaces",
+                    },
+                },
+                {
+                    "id": "cmt_sug_overlap",
+                    "file": "doc-sug.md",
+                    "scope": "line",
+                    "side": "after",
+                    "lineNumber": 3,
+                    "category": "suggestion",
+                    "author": "Elena Torres",
+                    "text": "Solapado",
+                    "suggestion": {
+                        "originalText": "semanal",
+                        "proposedText": "mensual",
+                    },
+                },
+                {
+                    "id": "cmt_sug_ambig",
+                    "file": "doc-sug.md",
+                    "scope": "line",
+                    "side": "after",
+                    "lineNumber": 4,
+                    "category": "suggestion",
+                    "author": "Elena Torres",
+                    "text": "Ambiguo",
+                    "suggestion": {
+                        "originalText": "Repetido",
+                        "proposedText": "Único",
+                    },
+                },
+                {
+                    "id": "cmt_sug_unsafe",
+                    "file": "../escape.md",
+                    "scope": "file",
+                    "category": "suggestion",
+                    "author": "Elena Torres",
+                    "text": "Path traversal",
+                    "suggestion": {"originalText": "a", "proposedText": "b"},
+                },
+            ],
+            "resolutions": {},
+        }
+        fb_file.write_text(json.dumps(fb_payload, ensure_ascii=False), encoding="utf-8")
+
+        # Dry run must not modify doc
+        code_dry, out_dry = self._run_cli([
+            "apply-suggestions",
+            "--project", str(self.project_dir),
+            "--iteration", "iteracion_2",
+            "--dry-run",
+            "--format", "json",
+        ])
+        self.assertEqual(code_dry, 0)
+        res_dry = json.loads(out_dry)
+        self.assertEqual(res_dry["dryRun"], True)
+        applied_ids = {a["commentId"] for a in res_dry["applied"]}
+        self.assertIn("cmt_sug_ok", applied_ids)
+        self.assertEqual(res_dry["appliedCount"], 2)
+        reasons = {s["commentId"]: s["reason"] for s in res_dry["skipped"]}
+        self.assertEqual(reasons["cmt_sug_overlap"], "overlap")
+        self.assertEqual(reasons["cmt_sug_ambig"], "ambiguous")
+        self.assertEqual(reasons["cmt_sug_unsafe"], "unsafe_path")
+        self.assertIn("semanal de enlaces", doc_path.read_text(encoding="utf-8"))
+
+        # Real apply modifies doc
+        code_app, out_app = self._run_cli([
+            "apply-suggestions",
+            "--project", str(self.project_dir),
+            "--iteration", "iteracion_2",
+            "--format", "json",
+        ])
+        self.assertEqual(code_app, 0)
+        self.assertEqual(json.loads(out_app)["appliedCount"], 2)
+        self.assertIn("diaria automática de enlaces", doc_path.read_text(encoding="utf-8"))
+
+        # --include-base-open into a brand-new iteracion_3
+        self._run_cli(["new-iteration", "--project", str(self.project_dir), "--status", "in_review"])
+        (self.project_dir / "iteracion_3" / "doc-sug.md").write_text(
+            "# Guía\n\nRevisión semanal de enlaces.\n",
+            encoding="utf-8",
+        )
+        code_base, out_base = self._run_cli([
+            "apply-suggestions",
+            "--project", str(self.project_dir),
+            "--iteration", "iteracion_3",
+            "--include-base-open",
+            "--format", "json",
+        ])
+        self.assertEqual(code_base, 0)
+        self.assertGreaterEqual(json.loads(out_base)["appliedCount"], 1)
+        self.assertIn("diaria automática de enlaces", (self.project_dir / "iteracion_3" / "doc-sug.md").read_text(encoding="utf-8"))
+
+    def test_write_ai_feedback_sets_origin_and_round(self) -> None:
+        replies_file = self.tmp_dir / "replies_round.json"
+        replies_file.write_text(
+            json.dumps([{"parentId": "cmt_prod_ana_2", "text": "Respuesta IA con ronda explícita."}]),
+            encoding="utf-8",
+        )
+        code, _ = self._run_cli([
+            "write-ai-feedback",
+            "--project", str(self.project_dir),
+            "--iteration", "iteracion_2",
+            "--round", "5",
+            "--replies-json", str(replies_file),
+        ])
+        self.assertEqual(code, 0)
+        ai_data = json.loads((self.project_dir / "iteracion_2" / "feedback" / "feedback_ai_assistant.json").read_text(encoding="utf-8"))
+        self.assertEqual(ai_data["comments"][0]["origin"], "ai")
+        self.assertEqual(ai_data["comments"][0]["round"], 5)
+
+    def test_mcp_server_jsonrpc_tools(self) -> None:
+        mcp_path = ROOT_DIR / ".github" / "skills" / "markdown-review-round" / "scripts" / "review_round_mcp.py"
+        spec = importlib.util.spec_from_file_location("review_round_mcp", mcp_path)
+        mcp = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(mcp)
+
+        init_resp = mcp.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init_resp["result"]["serverInfo"]["name"], "markdown-review-round")
+
+        list_resp = mcp.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+        names = {t["name"] for t in list_resp["result"]["tools"]}
+        self.assertEqual(names, {
+            "list_iterations",
+            "list_open_threads",
+            "get_file_diff",
+            "apply_suggestions",
+            "reply_thread",
+            "new_iteration",
+            "set_iteration_status",
+        })
+
+        def call(cid: int, name: str, arguments: dict) -> dict:
+            resp = mcp.handle_jsonrpc_message({
+                "jsonrpc": "2.0",
+                "id": cid,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            })
+            self.assertFalse(resp["result"]["isError"], resp["result"]["content"][0]["text"])
+            return resp["result"]["content"][0]["text"]
+
+        proj = str(self.project_dir)
+        iters = json.loads(call(3, "list_iterations", {"project": proj}))
+        self.assertEqual(len(iters["iterations"]), 2)
+
+        threads = json.loads(call(4, "list_open_threads", {"project": proj, "iteration": "iteracion_2"}))
+        self.assertEqual(threads["totalThreads"], 2)
+
+        diff_txt = call(5, "get_file_diff", {"project": proj, "file_path": "plan-lanzamiento.md"})
+        self.assertIn("iteracion_1/plan-lanzamiento.md", diff_txt)
+
+        new_res = json.loads(call(6, "new_iteration", {"project": proj, "status": "in_review", "title": "MCP Iter 3"}))
+        self.assertTrue(new_res["ok"])
+
+        st_res = json.loads(call(7, "set_iteration_status", {"project": proj, "iteration": "iteracion_3", "status": "approved"}))
+        self.assertTrue(st_res["ok"])
+
+        app_res = json.loads(call(8, "apply_suggestions", {"project": proj, "iteration": "iteracion_3", "dry_run": True}))
+        self.assertTrue(app_res["dryRun"])
+
+        rep_res = json.loads(call(9, "reply_thread", {
+            "project": proj,
+            "iteration": "iteracion_3",
+            "replies": [{"parentId": "cmt_prod_ana_2", "text": "Respondido vía MCP."}],
+            "round": 3,
+        }))
+        self.assertTrue(rep_res["ok"])
+        ai_json = json.loads((self.project_dir / "iteracion_3" / "feedback" / "feedback_ai_assistant.json").read_text(encoding="utf-8"))
+        self.assertEqual(ai_json["comments"][0]["origin"], "ai")
+        self.assertEqual(ai_json["comments"][0]["round"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

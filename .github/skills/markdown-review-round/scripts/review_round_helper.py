@@ -196,6 +196,21 @@ def _count_docs(iter_dir: Path) -> int:
     return count
 
 
+def _infer_origin(explicit_origin: Any, author: str) -> str:
+    if explicit_origin in ("ai", "human"):
+        return str(explicit_origin)
+    low = str(author or "").strip().lower()
+    if low.startswith(("asistente ia", "ai assistant", "claude", "copilot", "cursor", "codex", "antigravity")):
+        return "ai"
+    return "human"
+
+
+def _normalize_round(raw: Any) -> int | None:
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        return raw
+    return None
+
+
 def _load_merged_feedback(feedback_dir: Path | None) -> dict[str, Any]:
     comments_by_id: dict[str, dict[str, Any]] = {}
     resolutions: dict[str, dict[str, Any]] = {}
@@ -261,6 +276,7 @@ def _load_merged_feedback(feedback_dir: Path | None) -> dict[str, Any]:
                 cid = str(inc["id"])
                 if cid in deleted_ids:
                     continue
+                author_name = str(inc.get("author") or reviewer_default)
                 norm = {
                     "id": cid,
                     "parentId": str(inc["parentId"]) if inc.get("parentId") else None,
@@ -273,7 +289,9 @@ def _load_merged_feedback(feedback_dir: Path | None) -> dict[str, Any]:
                     "anchor": inc.get("anchor") if isinstance(inc.get("anchor"), dict) else None,
                     "suggestion": inc.get("suggestion") if isinstance(inc.get("suggestion"), dict) else None,
                     "category": "reply" if inc.get("parentId") else str(inc.get("category") or "suggestion"),
-                    "author": str(inc.get("author") or reviewer_default),
+                    "author": author_name,
+                    "origin": _infer_origin(inc.get("origin"), author_name),
+                    "round": _normalize_round(inc.get("round")),
                     "text": str(inc.get("text") or ""),
                     "createdAt": str(inc.get("createdAt") or ""),
                     "updatedAt": str(inc.get("updatedAt") or inc.get("createdAt") or ""),
@@ -422,6 +440,8 @@ def _build_export_payload(
                 "resolved": resolutions.get(c["id"], {}).get("status") == "resolved",
                 "inheritedFrom": c.get("inheritedFrom"),
                 "author": c["author"],
+                "origin": c.get("origin", "human"),
+                "round": c.get("round"),
                 "scope": c["scope"],
                 "side": c["side"],
                 "lineNumber": c["lineNumber"],
@@ -436,6 +456,8 @@ def _build_export_payload(
                     {
                         "id": rp["id"],
                         "author": rp["author"],
+                        "origin": rp.get("origin", "human"),
+                        "round": rp.get("round"),
                         "text": rp["text"],
                         "createdAt": rp["createdAt"],
                     }
@@ -721,6 +743,12 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
 
         cid = str(spec.get("id") or f"cmt_ai_{_dt.datetime.now(_dt.timezone.utc).strftime('%Y%m%d%H%M%S')}_{idx_r}_{pid[-6:]}")
         created = str(spec.get("createdAt") or (by_id[cid]["createdAt"] if cid in by_id else now))
+        round_val = _normalize_round(spec.get("round"))
+        if round_val is None:
+            round_val = _normalize_round(getattr(args, "round", None))
+        if round_val is None:
+            round_val = target["number"]
+
         by_id[cid] = {
             "id": cid,
             "parentId": pid,
@@ -734,6 +762,8 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
             "suggestion": None,
             "category": "reply",
             "author": str(spec.get("author") or args.author),
+            "origin": "ai",
+            "round": round_val,
             "text": text,
             "createdAt": created,
             "updatedAt": now,
@@ -759,6 +789,213 @@ def cmd_write_ai_feedback(args: argparse.Namespace) -> int:
     }
     out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Escrito {out_file} ({added} respuestas procesadas, {len(all_comments)} totales, resolutions={{}}).")
+    return 0
+
+
+def _locate_suggestion_span(
+    norm_text: str,
+    original_text: str,
+    anchor: dict[str, Any] | None,
+    line_number: int | None,
+) -> tuple[tuple[int, int] | None, str, str]:
+    """Locate a unique, unambiguous character span [start, end) in norm_text."""
+    if not original_text:
+        return None, "", "empty_original"
+
+    quote = (anchor or {}).get("quote") if isinstance((anchor or {}).get("quote"), dict) else None
+    if quote:
+        prefix = str(quote.get("prefix") or "")
+        suffix = str(quote.get("suffix") or "")
+        if prefix or suffix:
+            needle = prefix + original_text + suffix
+            if norm_text.count(needle) == 1:
+                idx = norm_text.index(needle) + len(prefix)
+                return (idx, idx + len(original_text)), "contextual_quote", ""
+
+    total_cnt = norm_text.count(original_text)
+    if total_cnt == 1:
+        idx = norm_text.index(original_text)
+        return (idx, idx + len(original_text)), "unique_file", ""
+
+    if isinstance(line_number, int) and line_number >= 1:
+        lines = norm_text.splitlines(keepends=True)
+        if lines:
+            start_line_idx = max(0, line_number - 6)
+            end_line_idx = min(len(lines), line_number + 5)
+            win_start = sum(len(lines[k]) for k in range(start_line_idx))
+            win_end = sum(len(lines[k]) for k in range(end_line_idx))
+            window = norm_text[win_start:win_end]
+            if window.count(original_text) == 1:
+                local_idx = window.index(original_text)
+                return (win_start + local_idx, win_start + local_idx + len(original_text)), "line_window", ""
+
+    return None, "", ("ambiguous" if total_cnt > 1 else "not_found")
+
+
+def apply_suggestions_to_project(
+    project_dir: Path,
+    *,
+    iteration: str | None = None,
+    include_base_open: bool = False,
+    dry_run: bool = False,
+    include_resolved: bool = False,
+) -> dict[str, Any]:
+    """Deterministically apply literal suggestion.originalText -> proposedText edits into an iteration folder."""
+    project_resolved = project_dir.resolve()
+    iterations = _discover_iterations(project_resolved)
+    target = _resolve_iteration(iterations, iteration)
+    target_dir = target["path"]
+
+    if _is_symlink_or_junction(target_dir):
+        raise ValueError(f"Se rechazó la carpeta enlazada: '{target_dir}'.")
+
+    merged = _load_merged_feedback(_find_feedback_dir(target_dir))
+    if include_base_open:
+        idx = next(i for i, x in enumerate(iterations) if x["id"] == target["id"])
+        if idx > 0:
+            prev = iterations[idx - 1]
+            prev_merged = _load_merged_feedback(_find_feedback_dir(prev["path"]))
+            _merge_open_from_base(merged, prev_merged, prev["id"])
+
+    comments_by_id = merged["commentsById"]
+    resolutions = merged["resolutions"]
+
+    applied: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    manual_needed: list[dict[str, Any]] = []
+
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    for cm in sorted(comments_by_id.values(), key=lambda c: (c.get("file") or "", c.get("lineNumber") or 0, c["id"])):
+        if cm.get("parentId"):
+            continue
+        is_resolved = resolutions.get(cm["id"], {}).get("status") == "resolved"
+        if not include_resolved and is_resolved:
+            continue
+        cat = cm.get("category")
+        if cat == "approval":
+            continue
+        sug = cm.get("suggestion")
+        has_sug = isinstance(sug, dict) and bool(str(sug.get("proposedText") or "").strip()) and bool(str(sug.get("originalText") or ""))
+        if not has_sug:
+            manual_needed.append({
+                "commentId": cm["id"],
+                "file": cm.get("file") or "",
+                "category": cat,
+                "reason": "no_suggestion",
+            })
+            continue
+        rel_file = str(cm.get("file") or "").replace("\\", "/").lstrip("/")
+        if not rel_file:
+            skipped.append({"commentId": cm["id"], "file": "", "reason": "missing_file_path"})
+            continue
+        by_file.setdefault(rel_file, []).append(cm)
+
+    for rel_file, items in by_file.items():
+        candidate = target_dir / rel_file
+        if _is_symlink_or_junction(candidate) or not _is_within_dir(target_dir, candidate):
+            for cm in items:
+                skipped.append({"commentId": cm["id"], "file": rel_file, "reason": "unsafe_path"})
+            continue
+        if not candidate.is_file():
+            for cm in items:
+                skipped.append({"commentId": cm["id"], "file": rel_file, "reason": "file_not_found"})
+            continue
+
+        raw_text = candidate.read_bytes().decode("utf-8-sig")
+        eol = "\r\n" if "\r\n" in raw_text else "\n"
+        norm_text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+
+        planned_edits: list[tuple[int, int, str, dict[str, Any], str]] = []
+        for cm in items:
+            sug = cm["suggestion"]
+            orig_norm = str(sug["originalText"]).replace("\r\n", "\n").replace("\r", "\n")
+            prop_norm = str(sug["proposedText"]).replace("\r\n", "\n").replace("\r", "\n")
+            span, strategy, reason = _locate_suggestion_span(
+                norm_text,
+                orig_norm,
+                cm.get("anchor"),
+                cm.get("lineNumber"),
+            )
+            if span is None:
+                skipped.append({
+                    "commentId": cm["id"],
+                    "file": rel_file,
+                    "reason": reason,
+                    "originalText": orig_norm,
+                })
+                continue
+
+            s_start, s_end = span
+            if any(not (s_end <= p_start or s_start >= p_end) for p_start, p_end, _, _, _ in planned_edits):
+                skipped.append({
+                    "commentId": cm["id"],
+                    "file": rel_file,
+                    "reason": "overlap",
+                    "originalText": orig_norm,
+                })
+                continue
+
+            planned_edits.append((s_start, s_end, prop_norm, cm, strategy))
+
+        if planned_edits:
+            updated_norm = norm_text
+            for s_start, s_end, prop_norm, cm, strategy in sorted(planned_edits, key=lambda x: x[0], reverse=True):
+                updated_norm = updated_norm[:s_start] + prop_norm + updated_norm[s_end:]
+                applied.append({
+                    "commentId": cm["id"],
+                    "file": rel_file,
+                    "strategy": strategy,
+                    "originalText": cm["suggestion"]["originalText"],
+                    "proposedText": cm["suggestion"]["proposedText"],
+                })
+            if not dry_run:
+                out_text = updated_norm.replace("\n", eol) if eol == "\r\n" else updated_norm
+                candidate.write_bytes(out_text.encode("utf-8"))
+
+    return {
+        "iteration": target["id"],
+        "dryRun": dry_run,
+        "appliedCount": len(applied),
+        "skippedCount": len(skipped),
+        "manualReviewNeededCount": len(manual_needed),
+        "applied": applied,
+        "skipped": skipped,
+        "manualReviewNeeded": manual_needed,
+    }
+
+
+def cmd_apply_suggestions(args: argparse.Namespace) -> int:
+    summary = apply_suggestions_to_project(
+        Path(args.project),
+        iteration=args.iteration,
+        include_base_open=args.include_base_open,
+        dry_run=args.dry_run,
+        include_resolved=args.include_resolved,
+    )
+    if args.format == "json":
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+
+    mode_lbl = "[dry-run] " if summary["dryRun"] else ""
+    lines = [
+        f"# {mode_lbl}Aplicación determinista de sugerencias (`{summary['iteration']}/`)",
+        "",
+        f"- **Aplicadas:** {summary['appliedCount']}",
+        f"- **Omitidas:** {summary['skippedCount']}",
+        f"- **Requieren revisión manual (sin propuesta literal):** {summary['manualReviewNeededCount']}",
+        "",
+    ]
+    if summary["applied"]:
+        lines.append("## Aplicadas")
+        for it in summary["applied"]:
+            lines.append(f"- `{it['commentId']}` (`{it['file']}`, `{it['strategy']}`): `{it['originalText']}` -> `{it['proposedText']}`")
+        lines.append("")
+    if summary["skipped"]:
+        lines.append("## Omitidas")
+        for it in summary["skipped"]:
+            lines.append(f"- `{it['commentId']}` (`{it['file']}`): motivo `{it['reason']}`")
+        lines.append("")
+    print("\n".join(lines))
     return 0
 
 
@@ -806,8 +1043,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_ai.add_argument("--iteration", default=None, help="Iteración objetivo (por defecto: la última)")
     p_ai.add_argument("--replies-json", required=True, help="Archivo JSON con lista de {parentId, text}")
     p_ai.add_argument("--author", default="Asistente IA", help="Nombre de revisor en el JSON de salida")
+    p_ai.add_argument("--round", type=int, default=None, help="Número de ronda/iteración opcional para procedencia IA")
     p_ai.add_argument("--filename", default="feedback_ai_assistant.json", help="Nombre del archivo en feedback/")
     p_ai.set_defaults(func=cmd_write_ai_feedback)
+
+    p_app = sub.add_parser("apply-suggestions", help="Aplica deterministamente sugerencias literales en iteracion_N/")
+    p_app.add_argument("--project", default=".", help="Carpeta raíz del proyecto")
+    p_app.add_argument("--iteration", default=None, help="Iteración objetivo (por defecto: la última)")
+    p_app.add_argument("--include-base-open", action="store_true", help="Incluir sugerencias abiertas heredadas de la iteración anterior")
+    p_app.add_argument("--dry-run", action="store_true", help="Simula sin modificar archivos en disco")
+    p_app.add_argument("--include-resolved", action="store_true", help="Incluir también hilos resueltos")
+    p_app.add_argument("--format", choices=("md", "json"), default="md", help="Formato de salida")
+    p_app.set_defaults(func=cmd_apply_suggestions)
 
     return parser
 

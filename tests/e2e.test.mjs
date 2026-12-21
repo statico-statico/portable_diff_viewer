@@ -120,9 +120,53 @@ test('E2E Browser: comparador.html landing, snapshot v2.0, TOC, evolución, veri
       await page.waitForSelector('.file-evolution-strip');
       assert.equal(await page.locator('.evo-chip').count(), 3);
 
-      // Expand all comments and verify inherited verify-hint banner
+      // Expand all comments and verify inherited verify-hint banner + AI provenance badge
       await page.click('button:has-text("Expandir")');
       await page.waitForSelector('.verify-hint-banner');
+      await page.waitForSelector('.origin-badge.is-ai');
+
+      // Switch to Vista final limpia inside Visual Markdown and back
+      await page.click('button:has-text("Vista final limpia")');
+      await page.waitForFunction(
+        () => document.querySelectorAll('.md-block-content ins.md-ins, .md-block-content del.md-del').length === 0,
+        null,
+        { timeout: 5000 }
+      );
+      assert.equal(await page.locator('.md-block-content ins.md-ins, .md-block-content del.md-del').count(), 0);
+      await page.click('button:has-text("Control de cambios")');
+      await page.waitForFunction(
+        () => document.querySelectorAll('.md-block-content ins.md-ins, .md-block-content del.md-del').length > 0,
+        null,
+        { timeout: 5000 }
+      );
+
+      // Inspect showcase guia-capacidades-markdown.md (frontmatter, code diff, callout, H4 TOC)
+      await page.locator('.file-item', { hasText: 'guia-capacidades-markdown.md' }).first().click();
+      await page.waitForSelector('.md-callout-note');
+      await page.waitForSelector('.md-toc-item.lvl-4');
+      // Compare iteracion_1 -> iteracion_2 to see frontmatter table diff and code line diff
+      await page.selectOption('#sel-base-iter', 'iteracion_1');
+      await page.selectOption('#sel-target-iter', 'iteracion_2');
+      await page.locator('.file-item', { hasText: 'guia-capacidades-markdown.md' }).first().click();
+      await page.waitForSelector('.md-frontmatter-table');
+      await page.waitForSelector('.md-code-diff');
+      // Restore default iteracion_2 -> iteracion_3
+      await page.selectOption('#sel-target-iter', 'iteracion_3');
+      await page.selectOption('#sel-base-iter', 'iteracion_2');
+      await pvItem.click();
+
+      // Open Comments drawer -> AiExportModal and verify Unified Diff & CriticMarkup format options
+      await page.click('button:has-text("Comentarios")');
+      await page.click('button:has-text("Exportar para IA")');
+      await page.waitForSelector('#sel-ai-format');
+      await page.selectOption('#sel-ai-format', 'unified_diff');
+      const diffPreview = await page.inputValue('.modal-card textarea');
+      assert.ok(diffPreview.includes('--- a/') && diffPreview.includes('+++ b/'));
+      await page.selectOption('#sel-ai-format', 'criticmarkup');
+      const criticPreview = await page.inputValue('.modal-card textarea');
+      assert.ok(criticPreview.includes('{~~') || criticPreview.includes('{>>'));
+      await page.keyboard.press('Escape');
+      await page.click('button:has-text("Comentarios")');
 
       // Switch to Split and Unified views
       await page.click('.segmented button:has-text("Lado a lado")');

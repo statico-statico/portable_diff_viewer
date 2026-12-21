@@ -2,6 +2,7 @@ import React from 'react';
 
 const STATUS_BADGE_MAP = {
   modified: ['M', 'status-M'],
+  renamed: ['R', 'status-R'],
   added: ['A', 'status-A'],
   deleted: ['D', 'status-D'],
   unchanged: ['=', 'status-U'],
@@ -64,7 +65,9 @@ export default function Sidebar({
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => onToggleReviewed(file.path, e.target.checked)}
         />
-        <span className="file-name" title={file.path}>{baseName}</span>
+        <span className="file-name" title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}>
+          {file.oldPath ? `${file.oldPath.split('/').pop()} → ${baseName}` : baseName}
+        </span>
         <span className="file-metrics">
           {file.additions > 0 && <span className="c-add">+{file.additions}</span>}
           {file.deletions > 0 && <span className="c-del">-{file.deletions}</span>}

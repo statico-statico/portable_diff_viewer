@@ -211,6 +211,7 @@ export default function App() {
   const initialPrefs = useMemo(() => loadUiPrefs(safeStorage), [safeStorage]);
   const [sidebarOpen, setSidebarOpen] = useState(initialPrefs.sidebarOpen);
   const [viewMode, setViewMode] = useState(initialPrefs.viewMode); // 'visual' | 'split' | 'unified'
+  const [visualSubmode, setVisualSubmode] = useState('diff'); // 'diff' | 'clean'
   const [fullContext, setFullContext] = useState(initialPrefs.fullContext);
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(initialPrefs.ignoreWhitespace);
   const [includeNonMd, setIncludeNonMd] = useState(initialPrefs.includeNonMd);
@@ -304,6 +305,7 @@ export default function App() {
   const diffScrollRef = useRef(null);
   const importFilesInputRef = useRef(null);
   const activeChangeIdxRef = useRef(-1);
+  const activeCommentIdxRef = useRef(-1);
 
   // Derived active project & iterations
   const activeProject = useMemo(
@@ -412,12 +414,14 @@ export default function App() {
       if (filterStatus === 'added') return f.status === 'added';
       if (filterStatus === 'deleted') return f.status === 'deleted';
       if (filterStatus === 'has_comments') {
-        return feedbackMgr.getComments({ file: f.path, onlyRoot: true }).length > 0;
+        return feedbackMgr.getComments({ onlyRoot: true }).some(
+          (c) => c.file === f.path || (f.oldPath && c.file === f.oldPath)
+        );
       }
       if (filterStatus === 'has_blockers') {
         return feedbackMgr
-          .getComments({ file: f.path, onlyRoot: true, resolution: 'open' })
-          .some((c) => c.category === 'blocker');
+          .getComments({ onlyRoot: true, resolution: 'open' })
+          .some((c) => (c.file === f.path || (f.oldPath && c.file === f.oldPath)) && c.category === 'blocker');
       }
       return true;
     });
@@ -433,12 +437,14 @@ export default function App() {
     [activeProject, activeFile]
   );
 
-  // Relocated comments for active file
+  // Relocated comments for active file (including oldPath when renamed)
   const { rootFileComments, relocMap, effectiveFileComments } = useMemo(() => {
     if (!activeFile) {
       return { rootFileComments: [], relocMap: {}, effectiveFileComments: [] };
     }
-    const roots = feedbackMgr.getComments({ file: activeFile.path, onlyRoot: true });
+    const roots = feedbackMgr.getComments({ onlyRoot: true }).filter(
+      (c) => c.file === activeFile.path || (activeFile.oldPath && c.file === activeFile.oldPath)
+    );
     const rMap = CommentRelocator.relocateCommentsForFile(roots, activeFile);
     const eff = roots.map((c) => {
       const r = rMap[c.id];
@@ -1141,6 +1147,20 @@ export default function App() {
     onCancelNew: () => setOpenComposer(null)
   }), [editingCommentId, replyingToId, feedbackMgr, feedbackVersion, activeFile, activePath, ensureAuthorName, expandThread, bumpFeedback, showToast]);
 
+  const handleVirtualWorkspaceLoaded = useCallback((wsResult) => {
+    if (!wsResult || !wsResult.ok) return;
+    setWorkspace({
+      mode: wsResult.mode,
+      workspaceName: wsResult.workspaceName,
+      projects: wsResult.projects,
+      rootDirHandle: null,
+      isSnapshotMode: false,
+      reportMeta: { title: wsResult.workspaceName },
+      snapshotGeneratedAt: ''
+    });
+    openProject(wsResult.projects[0], null, true);
+  }, [openProject]);
+
   // Navigate prev/next change
   const navigateChange = useCallback((delta) => {
     const scrollEl = diffScrollRef.current;
@@ -1151,9 +1171,38 @@ export default function App() {
     anchors[activeChangeIdxRef.current].scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, []);
 
+  const navigateOpenComment = useCallback((delta) => {
+    if (!activeFile) return;
+    const openComments = effectiveFileComments.filter((c) => !feedbackMgr.isCommentResolved(c.id));
+    if (openComments.length === 0) {
+      showToast('No hay comentarios abiertos en este archivo.');
+      return;
+    }
+    activeCommentIdxRef.current = (activeCommentIdxRef.current + delta + openComments.length) % openComments.length;
+    const targetC = openComments[activeCommentIdxRef.current];
+    const reloc = relocMap[targetC.id] || null;
+    const tKey = reloc && reloc.status === 'outdated'
+      ? `outdated:${activeFile.path}`
+      : threadKeyForTarget(activeFile.path, targetC);
+    expandThread(tKey);
+    setTimeout(() => {
+      const scrollEl = diffScrollRef.current;
+      if (!scrollEl) return;
+      const el = scrollEl.querySelector(`[data-thread-key="${CSS.escape(tKey)}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.remove('flash-highlight');
+        void el.offsetWidth;
+        el.classList.add('flash-highlight');
+      }
+    }, 40);
+  }, [activeFile, effectiveFileComments, feedbackMgr, relocMap, expandThread, showToast]);
+
   // Keyboard shortcuts
   useEffect(() => {
     function handleKeyDown(e) {
+      if (e.altKey && e.shiftKey && e.key === 'ArrowUp') { e.preventDefault(); navigateOpenComment(-1); return; }
+      if (e.altKey && e.shiftKey && e.key === 'ArrowDown') { e.preventDefault(); navigateOpenComment(1); return; }
       if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); navigateChange(-1); }
       if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); navigateChange(1); }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
@@ -1178,7 +1227,7 @@ export default function App() {
     }
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [navigateChange, comparison, screen]);
+  }, [navigateChange, navigateOpenComment, comparison, screen]);
 
   // Visual Markdown inline text selection popover
   const handleVisualMouseUp = useCallback(() => {
@@ -1459,13 +1508,16 @@ export default function App() {
     : 0;
 
   const getFileCommentBadge = useCallback((filePath) => {
-    const list = feedbackMgr.getComments({ file: filePath, onlyRoot: true });
+    const fObj = comparison ? comparison.files.find((f) => f.path === filePath) : null;
+    const list = feedbackMgr.getComments({ onlyRoot: true }).filter(
+      (c) => c.file === filePath || (fObj && fObj.oldPath && c.file === fObj.oldPath)
+    );
     if (list.length === 0) return null;
     const open = list.filter((c) => !feedbackMgr.isCommentResolved(c.id));
     const hasBlocker = open.some((c) => c.category === 'blocker');
     if (open.length === 0) return { text: `✓ ${list.length}`, hasBlocker: false };
     return { text: `${hasBlocker ? '🔴 ' : '💬 '}${open.length}`, hasBlocker };
-  }, [feedbackMgr, feedbackVersion]);
+  }, [comparison, feedbackMgr, feedbackVersion]);
 
   const handleChangeFolder = useCallback(() => {
     if (!confirmLeaveIfDirty()) return;
@@ -1489,6 +1541,7 @@ export default function App() {
           onAuthorChange={setAuthor}
           onToggleTheme={toggleTheme}
           onWorkspaceLoaded={handleWorkspaceLoaded}
+          onVirtualWorkspaceLoaded={handleVirtualWorkspaceLoaded}
           onError={showToast}
         />
         <ToastStack toasts={toasts} />
@@ -1702,6 +1755,9 @@ export default function App() {
               fileEvolution={activeFileEvolution}
               selectedBaseId={selectedBaseId}
               selectedTargetId={selectedTargetId}
+              viewMode={viewMode}
+              visualSubmode={visualSubmode}
+              onVisualSubmodeChange={setVisualSubmode}
               onSelectIteration={handleSelectTargetIteration}
               onToggleReviewed={(checked) => {
                 feedbackMgr.toggleReviewed(activeFile.path, checked);
@@ -1709,6 +1765,8 @@ export default function App() {
               }}
               onPrevChange={() => navigateChange(-1)}
               onNextChange={() => navigateChange(1)}
+              onPrevComment={() => navigateOpenComment(-1)}
+              onNextComment={() => navigateOpenComment(1)}
               onExpandAllComments={handleExpandAllComments}
               onCollapseAllComments={handleCollapseAllComments}
               onAddFileComment={() => handleOpenComposer({ scope: 'file', side: null, lineNumber: null, blockIndex: null, excerpt: '' })}
@@ -1824,6 +1882,7 @@ export default function App() {
                     beforeLabel={baseIteration ? baseIteration.id : 'Base'}
                     afterLabel={targetIteration ? targetIteration.id : 'Actual'}
                     baselineOnly={baselineOnly}
+                    visualSubmode={visualSubmode}
                     fullContext={fullContext}
                     fileComments={effectiveFileComments}
                     relocMap={relocMap}
@@ -2074,6 +2133,8 @@ export default function App() {
         open={aiExportModalOpen}
         feedbackMgr={feedbackMgr}
         feedbackVersion={feedbackVersion}
+        comparisonFiles={comparison ? comparison.files : []}
+        activeFile={activeFile}
         reportMeta={activeReportMeta}
         onClose={() => setAiExportModalOpen(false)}
         onNotify={showToast}

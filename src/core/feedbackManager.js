@@ -3,6 +3,7 @@
  * ======================================================================== */
 
 import { ProjectLoader } from './projectLoader.js';
+import { DiffEngine } from './diffEngine.js';
 
 const AUTHOR_STORAGE_KEY = 'comparador_reviewer_name';
 const CATEGORIES = {
@@ -237,10 +238,24 @@ function createManager(opts) {
     };
   }
 
+  function inferOrigin(explicitOrigin, author) {
+    if (explicitOrigin === 'ai' || explicitOrigin === 'human') return explicitOrigin;
+    if (/^(asistente\s*ia|ai\s*assistant|claude|copilot|cursor|codex|antigravity)/i.test(String(author || '').trim())) {
+      return 'ai';
+    }
+    return 'human';
+  }
+
+  function normalizeRound(raw) {
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 1) return Math.floor(raw);
+    return null;
+  }
+
   function addComment(data) {
     const now = new Date().toISOString();
     const isReply = Boolean(data.parentId);
     const cat = isReply ? 'reply' : (CATEGORIES[data.category] ? data.category : 'suggestion');
+    const authorName = String(data.author || state.author || 'Anónimo').trim() || 'Anónimo';
     const comment = {
       id: data.id || `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       parentId: data.parentId || null,
@@ -253,7 +268,9 @@ function createManager(opts) {
       anchor: data.anchor || null,
       suggestion: isReply ? null : normalizeSuggestion(data.suggestion),
       category: cat,
-      author: String(data.author || state.author || 'Anónimo').trim() || 'Anónimo',
+      author: authorName,
+      origin: inferOrigin(data.origin, authorName),
+      round: normalizeRound(data.round),
       text: String(data.text || '').trim(),
       createdAt: now,
       updatedAt: now
@@ -277,6 +294,8 @@ function createManager(opts) {
       blockIndex: parent.blockIndex,
       excerpt: parent.excerpt,
       author: (patch && patch.author) || state.author,
+      origin: patch && patch.origin,
+      round: patch && patch.round,
       text: (patch && patch.text) || ''
     });
   }
@@ -541,6 +560,7 @@ function createManager(opts) {
         const inc = data.comments[c];
         if (!inc || !inc.id || typeof inc.text !== 'string') continue;
         if (state.deletedIds.has(String(inc.id))) continue;
+        const incAuthor = String(inc.author || data.reviewer || 'Anónimo');
         const normalized = {
           id: String(inc.id),
           parentId: inc.parentId ? String(inc.parentId) : null,
@@ -553,7 +573,9 @@ function createManager(opts) {
           anchor: inc.anchor || null,
           suggestion: inc.parentId ? null : normalizeSuggestion(inc.suggestion),
           category: inc.parentId ? 'reply' : (CATEGORIES[inc.category] ? inc.category : 'suggestion'),
-          author: String(inc.author || data.reviewer || 'Anónimo'),
+          author: incAuthor,
+          origin: inferOrigin(inc.origin, incAuthor),
+          round: normalizeRound(inc.round),
           text: String(inc.text),
           createdAt: inc.createdAt || new Date().toISOString(),
           updatedAt: inc.updatedAt || inc.createdAt || new Date().toISOString()
@@ -689,7 +711,9 @@ function createManager(opts) {
 
     for (let i = 0; i < fileList.length; i++) {
       const f = fileList[i];
-      const fc = getComments({ file: f.path, onlyRoot: true });
+      const fc = getComments({ onlyRoot: true }).filter(
+        (cm) => cm.file === f.path || (f.oldPath && cm.file === f.oldPath)
+      );
       const counts = { blocker: 0, question: 0, suggestion: 0, approval: 0, resolved: 0, total: fc.length };
       for (let j = 0; j < fc.length; j++) {
         const cm = fc[j];
@@ -788,6 +812,8 @@ function createManager(opts) {
           const replies = getReplies(c.id).map((rp) => ({
             id: rp.id,
             author: rp.author,
+            origin: inferOrigin(rp.origin, rp.author),
+            round: normalizeRound(rp.round),
             text: rp.text,
             createdAt: rp.createdAt
           }));
@@ -798,6 +824,8 @@ function createManager(opts) {
             resolved: isCommentResolved(c.id),
             inheritedFrom: c.inheritedFrom || null,
             author: c.author,
+            origin: inferOrigin(c.origin, c.author),
+            round: normalizeRound(c.round),
             scope: c.scope,
             side: c.side,
             lineNumber: c.lineNumber,
@@ -937,6 +965,7 @@ function csvCell(val) {
 function exportStatusSummaryCsv(summary) {
   const statusMap = {
     modified: 'Modificado',
+    renamed: 'Renombrado',
     added: 'Añadido',
     deleted: 'Eliminado',
     unchanged: 'Sin cambios',
@@ -969,6 +998,7 @@ function exportStatusSummaryCsv(summary) {
 function exportStatusSummaryMarkdown(summary, allComments, isResolvedFn) {
   const statusMap = {
     modified: 'Modificado',
+    renamed: 'Renombrado',
     added: 'Añadido',
     deleted: 'Eliminado',
     unchanged: 'Sin cambios',
@@ -1014,6 +1044,112 @@ function exportStatusSummaryMarkdown(summary, allComments, isResolvedFn) {
   return lines.join('\n');
 }
 
+function exportCriticMarkup(file, comments, relocMap, options) {
+  if (!file) return '';
+  const opts = options || {};
+  const onlyOpen = opts.onlyOpen !== false;
+  const isResolvedFn = typeof opts.isResolvedFn === 'function' ? opts.isResolvedFn : null;
+  const ops = file.ops || DiffEngine.diffLines(file.oldText || '', file.newText || '');
+  const rootComments = (comments || []).filter((c) => {
+    if (c.parentId) return false;
+    if (onlyOpen && isResolvedFn && isResolvedFn(c.id)) return false;
+    return true;
+  });
+
+  const fileHeaderComments = [];
+  const byAfterLine = Object.create(null);
+  const byBeforeLine = Object.create(null);
+
+  rootComments.forEach((c) => {
+    const r = relocMap && relocMap[c.id];
+    const side = r && r.side ? r.side : c.side;
+    const ln = r && r.lineNumber ? r.lineNumber : c.lineNumber;
+    if (c.scope === 'file' || !ln || (r && r.status === 'outdated')) {
+      fileHeaderComments.push(c);
+    } else if (side === 'before') {
+      if (!byBeforeLine[ln]) byBeforeLine[ln] = [];
+      byBeforeLine[ln].push(c);
+    } else {
+      if (!byAfterLine[ln]) byAfterLine[ln] = [];
+      byAfterLine[ln].push(c);
+    }
+  });
+
+  function formatCommentTag(c) {
+    const tag = (CATEGORIES[c.category] ? CATEGORIES[c.category].label : c.category).toUpperCase();
+    let msg = c.text || '';
+    if (c.suggestion && c.suggestion.proposedText) {
+      msg += `${msg ? ' | ' : ''}Propuesta: "${c.suggestion.proposedText}"`;
+    }
+    return `{>>${c.author} [${tag}]: ${msg.replace(/<<|>>/g, '')}<<}`;
+  }
+
+  function attachLineComments(lineText, lineComments) {
+    if (!lineComments || lineComments.length === 0) return lineText;
+    let result = lineText;
+    const suffixTags = [];
+    lineComments.forEach((c) => {
+      const qExact = c.anchor && c.anchor.quote && c.anchor.quote.exact;
+      const tag = formatCommentTag(c);
+      if (qExact && result.indexOf(qExact) !== -1 && result.indexOf(`{==${qExact}==}`) === -1) {
+        result = result.replace(qExact, `{==${qExact}==}${tag}`);
+      } else {
+        suffixTags.push(tag);
+      }
+    });
+    if (suffixTags.length > 0) result += ` ${suffixTags.join(' ')}`;
+    return result;
+  }
+
+  const lines = [];
+  fileHeaderComments.forEach((c) => {
+    const lbl = ((CATEGORIES[c.category] && CATEGORIES[c.category].label) || c.category).toUpperCase();
+    lines.push(`{>>[Archivo] ${c.author} [${lbl}]: ${(c.text || '').replace(/<<|>>/g, '')}<<}`);
+  });
+
+  let idx = 0;
+  while (idx < ops.length) {
+    const op = ops[idx];
+    if (op.type === 'equal') {
+      const eqComments = (byAfterLine[op.newLine] || []).concat(byBeforeLine[op.oldLine] || []);
+      lines.push(attachLineComments(op.text, eqComments));
+      idx++;
+    } else if (op.type === 'delete') {
+      const dels = [];
+      const inss = [];
+      while (idx < ops.length && ops[idx].type === 'delete') { dels.push(ops[idx]); idx++; }
+      while (idx < ops.length && ops[idx].type === 'insert') { inss.push(ops[idx]); idx++; }
+      const paired = Math.min(dels.length, inss.length);
+      for (let p = 0; p < paired; p++) {
+        let sub = `{~~${dels[p].text}~>${inss[p].text}~~}`;
+        const pComments = (byBeforeLine[dels[p].oldLine] || []).concat(byAfterLine[inss[p].newLine] || []);
+        if (pComments.length > 0) sub += ` ${pComments.map(formatCommentTag).join(' ')}`;
+        lines.push(sub);
+      }
+      for (let d = paired; d < dels.length; d++) {
+        let delStr = `{--${dels[d].text}--}`;
+        const dComments = byBeforeLine[dels[d].oldLine] || [];
+        if (dComments.length > 0) delStr += ` ${dComments.map(formatCommentTag).join(' ')}`;
+        lines.push(delStr);
+      }
+      for (let ins = paired; ins < inss.length; ins++) {
+        let insStr = `{++${inss[ins].text}++}`;
+        const iComments = byAfterLine[inss[ins].newLine] || [];
+        if (iComments.length > 0) insStr += ` ${iComments.map(formatCommentTag).join(' ')}`;
+        lines.push(insStr);
+      }
+    } else {
+      let addStr = `{++${op.text}++}`;
+      const aComments = byAfterLine[op.newLine] || [];
+      if (aComments.length > 0) addStr += ` ${aComments.map(formatCommentTag).join(' ')}`;
+      lines.push(addStr);
+      idx++;
+    }
+  }
+
+  return lines.join('\n');
+}
+
 export const FeedbackManager = {
   CATEGORIES,
   AUTHOR_STORAGE_KEY,
@@ -1022,5 +1158,6 @@ export const FeedbackManager = {
   buildFeedbackFilename,
   exportStatusSummaryCsv,
   exportStatusSummaryMarkdown,
+  exportCriticMarkup,
   createManager
 };

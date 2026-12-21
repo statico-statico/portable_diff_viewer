@@ -4,6 +4,7 @@ import { downloadTextFile } from '../utils/uiHelpers.js';
 
 const STATUS_LABELS = {
   modified: 'Modificado',
+  renamed: 'Renombrado',
   added: 'Añadido',
   deleted: 'Eliminado',
   unchanged: 'Sin cambios',

@@ -2,6 +2,7 @@ import React from 'react';
 
 const STATUS_LABELS = {
   modified: ['Modificado', 'pill-mod'],
+  renamed: ['Renombrado', 'pill-ren'],
   added: ['Añadido', 'pill-add'],
   deleted: ['Eliminado', 'pill-del'],
   unchanged: ['Sin cambios', 'pill-eq'],
@@ -13,6 +14,7 @@ const EVO_LABEL_MAP = {
   added: 'A',
   deleted: 'D',
   modified: 'M',
+  renamed: 'R',
   unchanged: '=',
   absent: '—'
 };
@@ -23,10 +25,15 @@ export default function FileHeader({
   fileEvolution,
   selectedBaseId,
   selectedTargetId,
+  viewMode,
+  visualSubmode,
+  onVisualSubmodeChange,
   onSelectIteration,
   onToggleReviewed,
   onPrevChange,
   onNextChange,
+  onPrevComment,
+  onNextComment,
   onExpandAllComments,
   onCollapseAllComments,
   onAddFileComment
@@ -43,7 +50,16 @@ export default function FileHeader({
       <div className="file-header">
         <div className="file-header-left">
           <span className={`pill ${sInfo[1]}`}>{sInfo[0]}</span>
-          <span className="file-path-title">{file.path}</span>
+          <span className="file-path-title">
+            {file.oldPath ? (
+              <>
+                <span className="rename-old-path">{file.oldPath} → </span>
+                {file.path}
+              </>
+            ) : (
+              file.path
+            )}
+          </span>
           {file.status !== 'baseline' && (
             <>
               <div className="diffstat-blocks" aria-hidden="true">
@@ -60,6 +76,24 @@ export default function FileHeader({
         </div>
 
         <div className="topbar-group">
+          {viewMode === 'visual' && file.isMarkdown && file.status !== 'baseline' && onVisualSubmodeChange && (
+            <div className="segmented" role="group" aria-label="Submodo visual Markdown">
+              <button
+                type="button"
+                className={visualSubmode !== 'clean' ? 'active' : ''}
+                onClick={() => onVisualSubmodeChange('diff')}
+              >
+                Control de cambios
+              </button>
+              <button
+                type="button"
+                className={visualSubmode === 'clean' ? 'active' : ''}
+                onClick={() => onVisualSubmodeChange('clean')}
+              >
+                Vista final limpia
+              </button>
+            </div>
+          )}
           {file.status !== 'baseline' && (
             <>
               <button className="btn btn-sm" type="button" title="Cambio anterior (Alt+↑)" onClick={onPrevChange}>
@@ -67,6 +101,16 @@ export default function FileHeader({
               </button>
               <button className="btn btn-sm" type="button" title="Siguiente cambio (Alt+↓)" onClick={onNextChange}>
                 ↓ Siguiente
+              </button>
+            </>
+          )}
+          {onPrevComment && onNextComment && (
+            <>
+              <button className="btn btn-sm" type="button" title="Comentario abierto anterior (Alt+Shift+↑)" onClick={onPrevComment}>
+                💬↑
+              </button>
+              <button className="btn btn-sm" type="button" title="Siguiente comentario abierto (Alt+Shift+↓)" onClick={onNextComment}>
+                💬↓
               </button>
             </>
           )}

@@ -198,6 +198,28 @@ function myersDivide(a, aStart, aEnd, b, bStart, bEnd, eqFn, vf, vb, maxHalf, bu
   }
 }
 
+function canonicalizeEditOrder(edits) {
+  if (!edits || edits.length < 2) return edits;
+  const res = [];
+  let i = 0;
+  while (i < edits.length) {
+    if (edits[i].type === 'equal') {
+      res.push(edits[i++]);
+      continue;
+    }
+    const dels = [];
+    const inss = [];
+    while (i < edits.length && edits[i].type !== 'equal') {
+      if (edits[i].type === 'delete') dels.push(edits[i]);
+      else inss.push(edits[i]);
+      i++;
+    }
+    for (let d = 0; d < dels.length; d++) res.push(dels[d]);
+    for (let ins = 0; ins < inss.length; ins++) res.push(inss[ins]);
+  }
+  return res;
+}
+
 function myersRaw(a, b, eqFn) {
   const n = a.length;
   const m = b.length;
@@ -240,7 +262,7 @@ function myersRaw(a, b, eqFn) {
   for (let k = 0; k < suffixCount; k++) {
     out.push({ type: 'equal', aIndex: aEnd + k, bIndex: bEnd + k });
   }
-  return out;
+  return canonicalizeEditOrder(out);
 }
 
 function findUniqueLineAnchors(a, b) {
@@ -783,6 +805,59 @@ function buildSplitHunks(splitRows, contextLines) {
   return items;
 }
 
+function exportUnifiedDiff(file, options) {
+  if (!file) return '';
+  const opts = options || {};
+  const ctx = typeof opts.contextLines === 'number' ? opts.contextLines : 3;
+  const ops = file.ops || diffLines(file.oldText || '', file.newText || '');
+  const hasChanges = ops.some((op) => op.type !== 'equal');
+  if (!hasChanges) return '';
+
+  const hunks = buildHunks(ops, ctx);
+  const oldLabel = file.status === 'added' ? '/dev/null' : `a/${file.oldPath || file.path}`;
+  const newLabel = file.status === 'deleted' ? '/dev/null' : `b/${file.path}`;
+  const out = [`--- ${oldLabel}`, `+++ ${newLabel}`];
+
+  function emitHunk(hunkOps) {
+    if (!hunkOps || hunkOps.length === 0) return;
+    let oldCount = 0;
+    let newCount = 0;
+    let oldStart = null;
+    let newStart = null;
+    for (let i = 0; i < hunkOps.length; i++) {
+      const op = hunkOps[i];
+      if (op.type !== 'insert') {
+        if (oldStart === null && op.oldLine != null) oldStart = op.oldLine;
+        oldCount++;
+      }
+      if (op.type !== 'delete') {
+        if (newStart === null && op.newLine != null) newStart = op.newLine;
+        newCount++;
+      }
+    }
+    if (oldStart === null) oldStart = oldCount === 0 ? 0 : 1;
+    if (newStart === null) newStart = newCount === 0 ? 0 : 1;
+    out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
+    for (let j = 0; j < hunkOps.length; j++) {
+      const item = hunkOps[j];
+      const prefix = item.type === 'delete' ? '-' : (item.type === 'insert' ? '+' : ' ');
+      out.push(prefix + item.text);
+    }
+  }
+
+  let cur = [];
+  for (let k = 0; k < hunks.length; k++) {
+    if (hunks[k].type === 'op') {
+      cur.push(hunks[k].op);
+    } else {
+      emitHunk(cur);
+      cur = [];
+    }
+  }
+  emitHunk(cur);
+  return out.join('\n');
+}
+
 export const DiffEngine = {
   normalizeLineEndings,
   splitLines,
@@ -793,6 +868,7 @@ export const DiffEngine = {
   buildHunks,
   buildSplitRows,
   buildSplitHunks,
+  exportUnifiedDiff,
   matchDeleteInsertBlock,
   _myersRaw: myersRaw
 };
