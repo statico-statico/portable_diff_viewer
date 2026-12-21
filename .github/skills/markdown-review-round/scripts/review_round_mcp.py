@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Zero-dependency local MCP server (stdio JSON-RPC 2.0) for Markdown review rounds.
+"""Zero-dependency local MCP server (stdio JSON-RPC 2.0) for Markdown review iterations (v2.0).
 
 Standard library only (Python 3.9+). Wraps review_round_helper.py so AI coding
-agents (Claude Code, Cursor, Antigravity, Codex) can read open threads, inspect
-diffs, apply literal suggestions, write AI replies with provenance, and rotate
-review rounds directly without pasting prompts.
+agents (Claude Code, Cursor, Antigravity, Codex) can inspect iterations, read
+open threads and diffs, apply literal suggestions, write AI replies with
+provenance, create new iterations, and update iteration statuses.
 """
 
 from __future__ import annotations
@@ -26,17 +26,30 @@ import review_round_helper as helper  # noqa: E402
 
 SERVER_INFO = {
     "name": "markdown-review-round",
-    "version": "1.1.0",
+    "version": "2.0.0",
 }
 
 TOOLS = [
     {
-        "name": "list_open_threads",
-        "description": "Merge feedback/*.json and return open review threads grouped by file and severity.",
+        "name": "list_iterations",
+        "description": "List all iterations (iteracion_1, iteracion_2, ...) of a project with status, docs, and feedback counts.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "root": {"type": "string", "description": "Review bundle root directory (default '.')"},
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "format": {"type": "string", "enum": ["json", "md"], "default": "json"},
+            },
+        },
+    },
+    {
+        "name": "list_open_threads",
+        "description": "Merge feedback/*.json for an iteration (optionally + open threads from base iteration) and return threads grouped by file.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "iteration": {"type": "string", "description": "Target iteration id (defaults to latest)"},
+                "include_base_open": {"type": "boolean", "default": True},
                 "include_resolved": {"type": "boolean", "default": False},
                 "include_approvals": {"type": "boolean", "default": False},
                 "format": {"type": "string", "enum": ["json", "md"], "default": "json"},
@@ -45,26 +58,27 @@ TOOLS = [
     },
     {
         "name": "get_file_diff",
-        "description": "Return a unified diff between before_dir and after_dir for a specific relative file path.",
+        "description": "Return a unified diff between two iterations (base_iteration -> target_iteration) for a specific file path.",
         "inputSchema": {
             "type": "object",
             "required": ["file_path"],
             "properties": {
-                "root": {"type": "string", "description": "Review bundle root directory (default '.')"},
-                "file_path": {"type": "string", "description": "Relative document path (e.g. politica-vacaciones.md)"},
-                "before_dir": {"type": "string", "default": "antes"},
-                "after_dir": {"type": "string", "default": "despues"},
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "file_path": {"type": "string", "description": "Relative document path inside the iteration"},
+                "base_iteration": {"type": "string", "description": "Base iteration id (defaults to previous iteration)"},
+                "target_iteration": {"type": "string", "description": "Target iteration id (defaults to latest)"},
             },
         },
     },
     {
         "name": "apply_suggestions",
-        "description": "Deterministically apply literal suggestion.originalText -> proposedText edits in despues/ or despues_2/.",
+        "description": "Deterministically apply literal suggestion.originalText -> proposedText edits in an iteration folder.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "root": {"type": "string", "description": "Review bundle root directory (default '.')"},
-                "target": {"type": "string", "enum": ["despues", "despues_2"], "default": "despues"},
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "iteration": {"type": "string", "description": "Target iteration id (defaults to latest)"},
+                "include_base_open": {"type": "boolean", "default": False},
                 "dry_run": {"type": "boolean", "default": False},
                 "include_resolved": {"type": "boolean", "default": False},
             },
@@ -72,12 +86,13 @@ TOOLS = [
     },
     {
         "name": "reply_thread",
-        "description": "Write threaded AI replies (origin='ai', resolutions={}) to feedback/feedback_ai_assistant.json.",
+        "description": "Write threaded AI replies (origin='ai', resolutions={}) to <iteration>/feedback/feedback_ai_assistant.json.",
         "inputSchema": {
             "type": "object",
             "required": ["replies"],
             "properties": {
-                "root": {"type": "string", "description": "Review bundle root directory (default '.')"},
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "iteration": {"type": "string", "description": "Target iteration id (defaults to latest)"},
                 "replies": {
                     "type": "array",
                     "items": {
@@ -98,99 +113,132 @@ TOOLS = [
         },
     },
     {
-        "name": "rotate_round",
-        "description": "Rotate review folders: despues/ -> antes/ (with optional archive) or --dry-run to despues_2/.",
+        "name": "new_iteration",
+        "description": "Create iteracion_{N+1}/ copying documents (excluding feedback/ and iteration.json) from --from (default: latest).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "root": {"type": "string", "description": "Review bundle root directory (default '.')"},
-                "dry_run": {"type": "boolean", "default": False},
-                "archive": {"type": "string", "description": "Optional archive folder (e.g. 'historial')"},
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "from_iteration": {"type": "string", "description": "Source iteration id (defaults to latest)"},
+                "status": {"type": "string", "enum": list(helper.ITERATION_STATUSES), "default": "draft"},
+                "prev_status": {"type": "string", "enum": list(helper.ITERATION_STATUSES)},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "by": {"type": "string", "default": "Asistente IA"},
+            },
+        },
+    },
+    {
+        "name": "set_iteration_status",
+        "description": "Update status, title, or description in <iteration>/iteration.json.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["status"],
+            "properties": {
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "iteration": {"type": "string", "description": "Target iteration id (defaults to latest)"},
+                "status": {"type": "string", "enum": list(helper.ITERATION_STATUSES)},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "by": {"type": "string", "default": "Asistente IA"},
             },
         },
     },
 ]
 
 
-def _resolve_safe_root(raw_root: str | None) -> Path:
-    root = Path(raw_root or ".").resolve()
-    if helper._is_symlink_or_junction(root):
-        raise ValueError(f"Root directory cannot be a symlink or junction: {root}")
-    if not root.is_dir():
-        raise ValueError(f"Root directory does not exist: {root}")
-    return root
+def _resolve_safe_project(raw_project: str | None) -> Path:
+    proj = Path(raw_project or ".").resolve()
+    if helper._is_symlink_or_junction(proj):
+        raise ValueError(f"Project directory cannot be a symlink or junction: {proj}")
+    if not proj.is_dir():
+        raise ValueError(f"Project directory does not exist: {proj}")
+    return proj
 
 
 def _read_safe_text_if_exists(base_dir: Path, rel_path: str) -> str:
-    clean_rel = rel_path.replace("\\", "/").lstrip("/")
-    if not clean_rel or ".." in Path(clean_rel).parts:
-        raise ValueError(f"Invalid relative file_path: '{rel_path}'")
-    if helper._is_symlink_or_junction(base_dir):
-        raise ValueError(f"Folder cannot be a symlink or junction: {base_dir}")
+    clean_rel = str(rel_path or "").replace("\\", "/").lstrip("/")
+    if not clean_rel:
+        raise ValueError("file_path cannot be empty")
     candidate = base_dir / clean_rel
     if helper._is_symlink_or_junction(candidate) or not helper._is_within_dir(base_dir, candidate):
-        raise ValueError(f"Unsafe file path: '{candidate}'")
+        raise ValueError(f"Unsafe file path: {rel_path}")
     if not candidate.is_file():
         return ""
-    return candidate.read_text(encoding="utf-8-sig")
+    return candidate.read_bytes().decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _capture_cmd(fn, ns: argparse.Namespace) -> tuple[int, str]:
+    buf = io.StringIO()
+    old_stdout = sys.stdout
+    try:
+        sys.stdout = buf
+        rc = fn(ns)
+    finally:
+        sys.stdout = old_stdout
+    return int(rc), buf.getvalue().strip()
+
+
+def tool_list_iterations(args: dict[str, Any]) -> str:
+    proj = _resolve_safe_project(args.get("project"))
+    ns = argparse.Namespace(project=str(proj), format=args.get("format", "json"))
+    rc, out = _capture_cmd(helper.cmd_list_iterations, ns)
+    if rc != 0:
+        raise ValueError(out or "Failed to list iterations")
+    return out
 
 
 def tool_list_open_threads(args: dict[str, Any]) -> str:
-    root = _resolve_safe_root(args.get("root"))
-    merged = helper._load_merged_feedback(root / "feedback")
-    pack = helper._build_export_payload(
-        merged,
-        only_open=not bool(args.get("include_resolved", False)),
+    proj = _resolve_safe_project(args.get("project"))
+    ns = argparse.Namespace(
+        project=str(proj),
+        iteration=args.get("iteration"),
+        include_base_open=bool(args.get("include_base_open", True)),
+        include_resolved=bool(args.get("include_resolved", False)),
         include_approvals=bool(args.get("include_approvals", False)),
+        no_protocol=False,
+        format=args.get("format", "json"),
+        out=None,
     )
-    if args.get("format") == "md":
-        return helper._format_export_markdown(pack, include_protocol=True)
-    return json.dumps(pack, ensure_ascii=False, indent=2)
+    rc, out = _capture_cmd(helper.cmd_export, ns)
+    if rc != 0:
+        raise ValueError(out or "Failed to export open threads")
+    return out
 
 
 def tool_get_file_diff(args: dict[str, Any]) -> str:
-    root = _resolve_safe_root(args.get("root"))
-    file_path = str(args.get("file_path") or "").strip()
-    if not file_path:
-        raise ValueError("Missing required parameter: file_path")
-    before_name = str(args.get("before_dir") or "antes").strip()
-    after_name = str(args.get("after_dir") or "despues").strip()
-    allowed_dirs = {"antes", "despues", "despues_2"}
-    if before_name not in allowed_dirs or after_name not in allowed_dirs:
-        raise ValueError("before_dir and after_dir must be one of: antes, despues, despues_2")
+    proj = _resolve_safe_project(args.get("project"))
+    file_path = str(args.get("file_path") or "")
+    iterations = helper._discover_iterations(proj)
+    target = helper._resolve_iteration(iterations, args.get("target_iteration"))
 
-    before_dir = root / before_name
-    after_dir = root / after_name
-    old_text = _read_safe_text_if_exists(before_dir, file_path) if before_dir.exists() else ""
-    new_text = _read_safe_text_if_exists(after_dir, file_path) if after_dir.exists() else ""
+    base_arg = args.get("base_iteration")
+    if base_arg:
+        base = helper._resolve_iteration(iterations, base_arg)
+    else:
+        idx = next(i for i, x in enumerate(iterations) if x["id"] == target["id"])
+        base = iterations[idx - 1] if idx > 0 else None
 
+    old_text = _read_safe_text_if_exists(base["path"], file_path) if base else ""
+    new_text = _read_safe_text_if_exists(target["path"], file_path)
     diff_lines = list(
         difflib.unified_diff(
-            old_text.splitlines(keepends=True),
-            new_text.splitlines(keepends=True),
-            fromfile=f"{before_name}/{file_path}",
-            tofile=f"{after_name}/{file_path}",
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"{base['id']}/{file_path}" if base else "/dev/null",
+            tofile=f"{target['id']}/{file_path}",
+            lineterm="",
         )
     )
-    diff_text = "".join(diff_lines)
-    return json.dumps(
-        {
-            "file": file_path,
-            "beforeDir": before_name,
-            "afterDir": after_name,
-            "hasChanges": bool(diff_text),
-            "unifiedDiff": diff_text,
-        },
-        ensure_ascii=False,
-        indent=2,
-    )
+    return "\n".join(diff_lines) if diff_lines else f"No differences for {file_path}"
 
 
 def tool_apply_suggestions(args: dict[str, Any]) -> str:
-    root = _resolve_safe_root(args.get("root"))
-    summary = helper.apply_suggestions_to_workspace(
-        root,
-        target=str(args.get("target") or "despues"),
+    proj = _resolve_safe_project(args.get("project"))
+    summary = helper.apply_suggestions_to_project(
+        proj,
+        iteration=args.get("iteration"),
+        include_base_open=bool(args.get("include_base_open", False)),
         dry_run=bool(args.get("dry_run", False)),
         include_resolved=bool(args.get("include_resolved", False)),
     )
@@ -198,75 +246,75 @@ def tool_apply_suggestions(args: dict[str, Any]) -> str:
 
 
 def tool_reply_thread(args: dict[str, Any]) -> str:
-    root = _resolve_safe_root(args.get("root"))
+    proj = _resolve_safe_project(args.get("project"))
     replies = args.get("replies")
     if not isinstance(replies, list):
-        raise ValueError("'replies' must be a JSON array of {parentId, text}")
-    author = str(args.get("author") or "Asistente IA")
-    filename = Path(str(args.get("filename") or "feedback_ai_assistant.json")).name
-    round_num = args.get("round")
-    if round_num is not None:
-        round_num = int(round_num)
-
+        raise ValueError("'replies' must be a list of {parentId, text}")
     with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as tf:
         json.dump(replies, tf, ensure_ascii=False)
-        temp_path = Path(tf.name)
-
-    buf = io.StringIO()
-    old_stdout = sys.stdout
+        tmp_path = Path(tf.name)
     try:
-        sys.stdout = buf
         ns = argparse.Namespace(
-            root=str(root),
-            replies_json=str(temp_path),
-            author=author,
-            round=round_num,
-            filename=filename,
+            project=str(proj),
+            iteration=args.get("iteration"),
+            replies_json=str(tmp_path),
+            author=str(args.get("author") or "Asistente IA"),
+            round=args.get("round"),
+            filename=str(args.get("filename") or "feedback_ai_assistant.json"),
         )
-        rc = helper.cmd_write_ai_feedback(ns)
+        rc, out = _capture_cmd(helper.cmd_write_ai_feedback, ns)
     finally:
-        sys.stdout = old_stdout
-        try:
-            temp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-
+        tmp_path.unlink(missing_ok=True)
     if rc != 0:
-        raise ValueError(buf.getvalue().strip() or "Failed to write AI feedback")
-    return json.dumps({"ok": True, "message": buf.getvalue().strip()}, ensure_ascii=False, indent=2)
+        raise ValueError(out or "Failed to write AI replies")
+    return json.dumps({"ok": True, "message": out}, ensure_ascii=False, indent=2)
 
 
-def tool_rotate_round(args: dict[str, Any]) -> str:
-    root = _resolve_safe_root(args.get("root"))
-    buf = io.StringIO()
-    old_stdout = sys.stdout
-    try:
-        sys.stdout = buf
-        ns = argparse.Namespace(
-            root=str(root),
-            dry_run=bool(args.get("dry_run", False)),
-            archive=args.get("archive"),
-        )
-        rc = helper.cmd_rotate(ns)
-    finally:
-        sys.stdout = old_stdout
-
+def tool_new_iteration(args: dict[str, Any]) -> str:
+    proj = _resolve_safe_project(args.get("project"))
+    ns = argparse.Namespace(
+        project=str(proj),
+        from_iteration=args.get("from_iteration"),
+        status=str(args.get("status") or "draft"),
+        prev_status=args.get("prev_status"),
+        title=args.get("title"),
+        description=args.get("description"),
+        by=str(args.get("by") or "Asistente IA"),
+    )
+    rc, out = _capture_cmd(helper.cmd_new_iteration, ns)
     if rc != 0:
-        raise ValueError(buf.getvalue().strip() or "Failed to rotate round")
-    return json.dumps({"ok": True, "message": buf.getvalue().strip()}, ensure_ascii=False, indent=2)
+        raise ValueError(out or "Failed to create new iteration")
+    return json.dumps({"ok": True, "message": out}, ensure_ascii=False, indent=2)
+
+
+def tool_set_iteration_status(args: dict[str, Any]) -> str:
+    proj = _resolve_safe_project(args.get("project"))
+    ns = argparse.Namespace(
+        project=str(proj),
+        iteration=args.get("iteration"),
+        status=str(args.get("status") or ""),
+        title=args.get("title"),
+        description=args.get("description"),
+        by=str(args.get("by") or "Asistente IA"),
+    )
+    rc, out = _capture_cmd(helper.cmd_set_status, ns)
+    if rc != 0:
+        raise ValueError(out or "Failed to update iteration status")
+    return json.dumps({"ok": True, "message": out}, ensure_ascii=False, indent=2)
 
 
 TOOL_DISPATCH = {
+    "list_iterations": tool_list_iterations,
     "list_open_threads": tool_list_open_threads,
     "get_file_diff": tool_get_file_diff,
     "apply_suggestions": tool_apply_suggestions,
     "reply_thread": tool_reply_thread,
-    "rotate_round": tool_rotate_round,
+    "new_iteration": tool_new_iteration,
+    "set_iteration_status": tool_set_iteration_status,
 }
 
 
 def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
-    """Process one JSON-RPC 2.0 request/notification and return response or None."""
     method = msg.get("method")
     req_id = msg.get("id")
     params = msg.get("params") or {}
@@ -332,7 +380,6 @@ def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _read_message(stdin_buf: io.BufferedReader) -> tuple[dict[str, Any] | None, bool]:
-    """Read either a Content-Length framed message or a newline-delimited JSON line."""
     while True:
         first_line = stdin_buf.readline()
         if not first_line:

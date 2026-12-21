@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "1.2",
+  "exportedAt": "2026-12-15T09:20:00.000Z",
+  "reviewer": "Asistente IA",
+  "reportMeta": {
+    "title": "Respuestas de revisión IA"
+  },
+  "summary": {
+    "totalFiles": 1,
+    "reviewedFiles": 0,
+    "totalComments": 1,
+    "byCategory": {
+      "suggestion": 0,
+      "question": 0,
+      "blocker": 0,
+      "approval": 0,
+      "reply": 1
+    }
+  },
+  "reviewedPaths": [],
+  "deletedIds": [],
+  "resolutions": {},
+  "comments": [
+    {
+      "id": "cmt_sample_ai_reply_1",
+      "parentId": "cmt_sample_elena_1",
+      "file": "guias/guia-capacidades-markdown.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 19,
+      "blockIndex": null,
+      "excerpt": "> Todos los documentos publicados en el repositorio interno pasan por validación semanal de enlaces.",
+      "anchor": null,
+      "suggestion": null,
+      "category": "reply",
+      "author": "Asistente IA",
+      "origin": "ai",
+      "round": 2,
+      "text": "Propuesta registrada para Ronda 2 (validación diaria automática en iteracion_3/). Por favor verifica el cambio y marca como ✓ Resuelto cuando corresponda.",
+      "createdAt": "2026-12-15T09:20:00.000Z",
+      "updatedAt": "2026-12-15T09:20:00.000Z"
+    }
+  ]
+}

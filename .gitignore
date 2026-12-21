@@ -1,2 +1,7 @@
-__pycache__/
+node_modules/
+dist/
+.github/skills/markdown-review-round/scripts/__pycache__/
+**/__pycache__/
 *.pyc
+.DS_Store
+Thumbs.db
