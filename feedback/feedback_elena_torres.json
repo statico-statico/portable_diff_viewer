@@ -1,0 +1,147 @@
+{
+  "schemaVersion": "1.2",
+  "exportedAt": "2026-12-15T09:15:00.000Z",
+  "reviewer": "Elena Torres",
+  "reportMeta": {
+    "title": "Revisión Documentación Corporativa 2026"
+  },
+  "summary": {
+    "totalFiles": 7,
+    "reviewedFiles": 1,
+    "totalComments": 4,
+    "byCategory": {
+      "suggestion": 2,
+      "question": 1,
+      "blocker": 1,
+      "approval": 0
+    }
+  },
+  "reviewedPaths": [
+    "politicas/normativa-trabajo-remoto.md"
+  ],
+  "deletedIds": [],
+  "resolutions": {
+    "cmt_sample_elena_3": {
+      "status": "resolved",
+      "by": "Elena Torres",
+      "at": "2026-12-15T09:15:00.000Z",
+      "note": "Validado con Arquitectura y Seguridad."
+    }
+  },
+  "comments": [
+    {
+      "id": "cmt_sample_elena_1",
+      "parentId": null,
+      "file": "guias/guia-capacidades-markdown.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 19,
+      "blockIndex": null,
+      "excerpt": "> Todos los documentos publicados en el repositorio interno pasan por validación semanal de enlaces.",
+      "anchor": {
+        "lineNumber": 19,
+        "side": "after",
+        "exactText": "> Todos los documentos publicados en el repositorio interno pasan por validación semanal de enlaces.",
+        "contextBefore": "> [!NOTE]",
+        "contextAfter": "",
+        "sectionHeading": "### 1.1 Avisos de entorno",
+        "quote": {
+          "exact": "semanal",
+          "prefix": "validación ",
+          "suffix": " de enlaces."
+        }
+      },
+      "suggestion": {
+        "originalText": "validación semanal de enlaces.",
+        "proposedText": "validación diaria automática de enlaces."
+      },
+      "category": "suggestion",
+      "origin": "human",
+      "author": "Elena Torres",
+      "text": "Conviene elevar la cadencia de verificación de enlaces de semanal a diaria automática.",
+      "createdAt": "2026-12-15T08:40:00.000Z",
+      "updatedAt": "2026-12-15T08:40:00.000Z"
+    },
+    {
+      "id": "cmt_sample_elena_2",
+      "parentId": null,
+      "file": "guias/guia-capacidades-markdown.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 52,
+      "blockIndex": null,
+      "excerpt": "timeout: 60",
+      "anchor": {
+        "lineNumber": 52,
+        "side": "after",
+        "exactText": "timeout: 60",
+        "contextBefore": "service: portal-documental",
+        "contextAfter": "retries: 3",
+        "sectionHeading": "### 3.1 Parámetros YAML de servicio"
+      },
+      "category": "blocker",
+      "origin": "human",
+      "author": "Elena Torres",
+      "text": "Confirmar con SRE si 60 segundos de timeout no choca con el límite del balanceador (45s).",
+      "createdAt": "2026-12-15T08:45:00.000Z",
+      "updatedAt": "2026-12-15T08:45:00.000Z"
+    },
+    {
+      "id": "cmt_sample_elena_3",
+      "parentId": null,
+      "file": "guias/guia-capacidades-markdown.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 25,
+      "blockIndex": null,
+      "excerpt": "> Verifica que la ventana de despliegue esté aprobada por **Arquitectura y Seguridad** en el canal `#releases-prod`.",
+      "anchor": {
+        "lineNumber": 25,
+        "side": "after",
+        "exactText": "> Verifica que la ventana de despliegue esté aprobada por **Arquitectura y Seguridad** en el canal `#releases-prod`.",
+        "contextBefore": "> [!IMPORTANT]",
+        "contextAfter": "",
+        "sectionHeading": "### 1.1 Avisos de entorno"
+      },
+      "suggestion": {
+        "originalText": "en el canal `#releases`",
+        "proposedText": "en el canal `#releases-prod`"
+      },
+      "category": "suggestion",
+      "origin": "human",
+      "author": "Elena Torres",
+      "text": "Indicar el canal específico de producción (#releases-prod) e incluir a Seguridad.",
+      "createdAt": "2026-12-15T08:30:00.000Z",
+      "updatedAt": "2026-12-15T08:30:00.000Z"
+    },
+    {
+      "id": "cmt_sample_elena_4",
+      "parentId": null,
+      "file": "protocolo-teletrabajo.md",
+      "scope": "line",
+      "side": "after",
+      "lineNumber": 14,
+      "blockIndex": null,
+      "excerpt": "Podrán acogerse al modelo híbrido todas las personas contratadas con **antigüedad mínima de 6 meses** y cuyo puesto sea compatible con el trabajo a distancia.",
+      "anchor": {
+        "lineNumber": 14,
+        "side": "after",
+        "exactText": "Podrán acogerse al modelo híbrido todas las personas contratadas con **antigüedad mínima de 6 meses** y cuyo puesto sea compatible con el trabajo a distancia.",
+        "contextBefore": "",
+        "contextAfter": "",
+        "sectionHeading": "## 1. Ámbito de aplicación",
+        "quote": {
+          "exact": "antigüedad mínima de 6 meses",
+          "prefix": "contratadas con **",
+          "suffix": "** y cuyo puesto"
+        }
+      },
+      "category": "question",
+      "origin": "human",
+      "author": "Elena Torres",
+      "text": "Al mover el documento a politicas/, ¿la reducción a 3 meses aplica también a periodos de prueba?",
+      "createdAt": "2026-12-15T08:50:00.000Z",
+      "updatedAt": "2026-12-15T08:50:00.000Z"
+    }
+  ]
+}
