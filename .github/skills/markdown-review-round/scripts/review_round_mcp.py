@@ -144,6 +144,55 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "reanchor_feedback",
+        "description": "Re-anchor open feedback threads (including renames and multi-iteration chains) from an earlier iteration into <to_iteration>/feedback/feedback_carryover.json with resolutions={}.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "from_iteration": {"type": "string", "description": "Source iteration id (defaults to previous iteration)"},
+                "to_iteration": {"type": "string", "description": "Target iteration id (defaults to latest)"},
+                "include_chain": {"type": "boolean", "default": True},
+                "dry_run": {"type": "boolean", "default": False},
+                "filename": {"type": "string", "default": "feedback_carryover.json"},
+            },
+        },
+    },
+    {
+        "name": "release_iteration",
+        "description": "Atomically release an iteration: re-anchor open threads into feedback_carryover.json, optionally write AI replies with origin='ai', and update iteration.json status(es).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "Project root directory (default '.')"},
+                "from_iteration": {"type": "string", "description": "Source iteration id (defaults to previous iteration)"},
+                "to_iteration": {"type": "string", "description": "Target iteration id (defaults to latest)"},
+                "replies": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["parentId", "text"],
+                        "properties": {
+                            "parentId": {"type": "string"},
+                            "text": {"type": "string"},
+                            "id": {"type": "string"},
+                            "round": {"type": "integer"},
+                        },
+                    },
+                },
+                "status": {"type": "string", "enum": list(helper.ITERATION_STATUSES), "default": "in_review"},
+                "prev_status": {"type": "string", "enum": list(helper.ITERATION_STATUSES)},
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "by": {"type": "string", "default": "Asistente IA"},
+                "author": {"type": "string", "default": "Asistente IA"},
+                "round": {"type": "integer"},
+                "include_chain": {"type": "boolean", "default": True},
+                "dry_run": {"type": "boolean", "default": False},
+            },
+        },
+    },
 ]
 
 
@@ -303,6 +352,39 @@ def tool_set_iteration_status(args: dict[str, Any]) -> str:
     return json.dumps({"ok": True, "message": out}, ensure_ascii=False, indent=2)
 
 
+def tool_reanchor_feedback(args: dict[str, Any]) -> str:
+    proj = _resolve_safe_project(args.get("project"))
+    summary = helper.reanchor_feedback_between_iterations(
+        proj,
+        from_iteration=args.get("from_iteration"),
+        to_iteration=args.get("to_iteration"),
+        include_chain=bool(args.get("include_chain", True)),
+        dry_run=bool(args.get("dry_run", False)),
+        filename=str(args.get("filename") or helper.DEFAULT_CARRYOVER_FILENAME),
+    )
+    return json.dumps(summary, ensure_ascii=False, indent=2)
+
+
+def tool_release_iteration(args: dict[str, Any]) -> str:
+    proj = _resolve_safe_project(args.get("project"))
+    res = helper.release_iteration(
+        proj,
+        from_iteration=args.get("from_iteration"),
+        to_iteration=args.get("to_iteration"),
+        replies_list=args.get("replies") if isinstance(args.get("replies"), list) else None,
+        status=str(args.get("status") or "in_review"),
+        prev_status=args.get("prev_status"),
+        title=args.get("title"),
+        description=args.get("description"),
+        by=str(args.get("by") or "Asistente IA"),
+        author=str(args.get("author") or "Asistente IA"),
+        round_num=args.get("round"),
+        include_chain=bool(args.get("include_chain", True)),
+        dry_run=bool(args.get("dry_run", False)),
+    )
+    return json.dumps(res, ensure_ascii=False, indent=2)
+
+
 TOOL_DISPATCH = {
     "list_iterations": tool_list_iterations,
     "list_open_threads": tool_list_open_threads,
@@ -311,6 +393,8 @@ TOOL_DISPATCH = {
     "reply_thread": tool_reply_thread,
     "new_iteration": tool_new_iteration,
     "set_iteration_status": tool_set_iteration_status,
+    "reanchor_feedback": tool_reanchor_feedback,
+    "release_iteration": tool_release_iteration,
 }
 
 

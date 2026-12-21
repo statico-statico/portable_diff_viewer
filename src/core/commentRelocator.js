@@ -261,14 +261,35 @@ function findHeadingFallback(lines, sectionHeading) {
 }
 
 function relocateCommentForFile(comment, file) {
+  const co = comment && comment.carryOver && typeof comment.carryOver === 'object' ? comment.carryOver : null;
   if (!comment || comment.scope === 'file' || !comment.lineNumber || !file) {
     return {
       side: comment ? comment.side : null,
       lineNumber: comment ? comment.lineNumber : null,
-      status: 'exact',
-      note: ''
+      status: co && co.status === 'outdated' ? 'outdated' : 'exact',
+      note: (co && co.note) || ''
     };
   }
+
+  if (co && co.status === 'on_deleted' && (!file.oldText || !String(file.oldText).trim())) {
+    return {
+      side: null,
+      lineNumber: null,
+      status: 'outdated',
+      note: co.note || 'Línea eliminada en esta iteración'
+    };
+  }
+
+  const withCarryOverHint = (res) => {
+    if (
+      co &&
+      res.status === 'exact' &&
+      (co.status === 'fuzzy' || co.status === 'projected' || co.status === 'on_deleted' || co.status === 'section_fallback' || co.status === 'relocated')
+    ) {
+      return { ...res, status: co.status, note: co.note || res.note };
+    }
+    return res;
+  };
 
   const anchor = comment.anchor || {
     lineNumber: comment.lineNumber,
@@ -296,12 +317,12 @@ function relocateCommentForFile(comment, file) {
   const newHit = findBestLine(newLines, newHeadings, anchor);
   if (newHit) {
     if (newHit.level === 'exact') {
-      return {
+      return withCarryOverHint({
         side: 'after',
         lineNumber: newHit.lineNumber,
         status: anchor.side === 'after' ? 'exact' : 'relocated',
         note: anchor.side === 'after' ? '' : 'Reubicado en la nueva versión'
-      };
+      });
     }
     if (newHit.level === 'relocated') {
       return {

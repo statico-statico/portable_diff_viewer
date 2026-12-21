@@ -580,14 +580,26 @@ function createManager(opts) {
           createdAt: inc.createdAt || new Date().toISOString(),
           updatedAt: inc.updatedAt || inc.createdAt || new Date().toISOString()
         };
+        if (typeof inc.inheritedFrom === 'string' && inc.inheritedFrom.trim()) {
+          normalized.inheritedFrom = inc.inheritedFrom.trim();
+        }
+        if (inc.carryOver && typeof inc.carryOver === 'object') {
+          normalized.carryOver = Object.assign({}, inc.carryOver);
+        }
 
         const existing = byId[normalized.id];
         if (!existing) {
           byId[normalized.id] = normalized;
           state.comments.push(normalized);
           addedComments++;
-        } else if (existing.inheritedFrom || String(normalized.updatedAt) > String(existing.updatedAt)) {
+        } else if (existing.inheritedFrom && !normalized.inheritedFrom) {
           delete existing.inheritedFrom;
+          delete existing.carryOver;
+          Object.assign(existing, normalized);
+          updatedComments++;
+        } else if (!existing.inheritedFrom && normalized.inheritedFrom) {
+          // Do not downgrade a target-authored/edited comment back to inherited
+        } else if ((!existing.carryOver && normalized.carryOver) || String(normalized.updatedAt) > String(existing.updatedAt)) {
           Object.assign(existing, normalized);
           updatedComments++;
         }
