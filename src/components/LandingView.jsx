@@ -17,8 +17,10 @@ export default function LandingView({
   const [showTwoFiles, setShowTwoFiles] = useState(false);
   const [twoBefore, setTwoBefore] = useState(null);
   const [twoAfter, setTwoAfter] = useState(null);
+  const [loadingProgress, setLoadingProgress] = useState(null); // { loaded, total, imagesDeferred }
 
   async function pickFolder() {
+    if (loadingProgress) return;
     if (typeof window.showDirectoryPicker === 'function') {
       let handle = null;
       try {
@@ -33,13 +35,19 @@ export default function LandingView({
         }
       }
       if (handle) {
+        setLoadingProgress({ loaded: 0, total: 0, imagesDeferred: 0 });
         try {
-          const entries = await ProjectLoader.readFromDirectoryHandle(handle, '');
+          const entries = await ProjectLoader.readFromDirectoryHandle(handle, '', {
+            lazyAssets: true,
+            onProgress: (p) => setLoadingProgress(p)
+          });
           onWorkspaceLoaded(entries, handle);
           return;
         } catch (e) {
           onError(`No se pudo leer la carpeta seleccionada: ${e.message}`);
           return;
+        } finally {
+          setLoadingProgress(null);
         }
       }
     }
@@ -52,6 +60,7 @@ export default function LandingView({
   async function handleDrop(e) {
     e.preventDefault();
     setDragOver(false);
+    if (loadingProgress) return;
     const dt = e.dataTransfer;
     if (!dt) return;
 
@@ -62,39 +71,71 @@ export default function LandingView({
         try {
           const handle = await firstItem.getAsFileSystemHandle();
           if (handle && handle.kind === 'directory') {
-            const entries = await ProjectLoader.readFromDirectoryHandle(handle, '');
-            onWorkspaceLoaded(entries, handle);
-            return;
+            setLoadingProgress({ loaded: 0, total: 0, imagesDeferred: 0 });
+            try {
+              const entries = await ProjectLoader.readFromDirectoryHandle(handle, '', {
+                lazyAssets: true,
+                onProgress: (p) => setLoadingProgress(p)
+              });
+              onWorkspaceLoaded(entries, handle);
+              return;
+            } finally {
+              setLoadingProgress(null);
+            }
           }
         } catch {}
       }
       if (typeof firstItem.webkitGetAsEntry === 'function') {
-        const allEntries = [];
-        for (let i = 0; i < items.length; i++) {
-          const entry = items[i].webkitGetAsEntry();
-          if (entry) {
-            const sub = await ProjectLoader.readFromWebkitEntry(entry, '');
-            for (let j = 0; j < sub.length; j++) allEntries.push(sub[j]);
+        setLoadingProgress({ loaded: 0, total: 0, imagesDeferred: 0 });
+        try {
+          const allEntries = [];
+          for (let i = 0; i < items.length; i++) {
+            const entry = items[i].webkitGetAsEntry();
+            if (entry) {
+              const sub = await ProjectLoader.readFromWebkitEntry(entry, '', {
+                lazyAssets: true,
+                onProgress: (p) => setLoadingProgress(p)
+              });
+              for (let j = 0; j < sub.length; j++) allEntries.push(sub[j]);
+            }
           }
-        }
-        if (allEntries.length > 0) {
-          onWorkspaceLoaded(allEntries, null);
-          return;
+          if (allEntries.length > 0) {
+            onWorkspaceLoaded(allEntries, null);
+            return;
+          }
+        } finally {
+          setLoadingProgress(null);
         }
       }
     }
 
     if (dt.files && dt.files.length > 0) {
-      const fEntries = await ProjectLoader.readFromFileList(dt.files, false);
-      onWorkspaceLoaded(fEntries, null);
+      setLoadingProgress({ loaded: 0, total: dt.files.length, imagesDeferred: 0 });
+      try {
+        const fEntries = await ProjectLoader.readFromFileList(dt.files, false, {
+          lazyAssets: true,
+          onProgress: (p) => setLoadingProgress(p)
+        });
+        onWorkspaceLoaded(fEntries, null);
+      } finally {
+        setLoadingProgress(null);
+      }
     }
   }
 
   async function handleFileInput(e) {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const entries = await ProjectLoader.readFromFileList(files, false);
-    onWorkspaceLoaded(entries, null);
+    setLoadingProgress({ loaded: 0, total: files.length, imagesDeferred: 0 });
+    try {
+      const entries = await ProjectLoader.readFromFileList(files, false, {
+        lazyAssets: true,
+        onProgress: (p) => setLoadingProgress(p)
+      });
+      onWorkspaceLoaded(entries, null);
+    } finally {
+      setLoadingProgress(null);
+    }
   }
 
   async function handleSingleDraftFile(e) {
@@ -176,10 +217,20 @@ export default function LandingView({
           <button
             className="btn btn-primary"
             type="button"
+            disabled={Boolean(loadingProgress)}
             onClick={(e) => { e.stopPropagation(); pickFolder(); }}
           >
-            Seleccionar carpeta
+            {loadingProgress
+              ? (loadingProgress.total > 0
+                  ? `Leyendo archivos (${loadingProgress.loaded}/${loadingProgress.total})...`
+                  : 'Explorando carpeta...')
+              : 'Seleccionar carpeta'}
           </button>
+          {loadingProgress && loadingProgress.imagesDeferred > 0 && (
+            <p style={{ marginTop: 8, marginBottom: 0, fontSize: 12, color: 'var(--text-muted)' }}>
+              {loadingProgress.imagesDeferred} imágenes se cargarán bajo demanda al abrir cada documento.
+            </p>
+          )}
 
           <div className="folder-structure-grid">
             <div className="folder-schema-card">

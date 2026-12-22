@@ -31,31 +31,31 @@ export default function ProjectPickerView({
 }) {
   const [query, setQuery] = useState('');
 
+  const allProjectCards = useMemo(() => {
+    return projects.map((proj) => {
+      const latest = proj.iterations[proj.iterations.length - 1] || null;
+      const latestStatus = latest ? IterationModel.getIterationStatusInfo(latest.meta.status) : null;
+      const latestDocsCount = latest ? Object.keys(latest.textMap || {}).length : 0;
+      const latestFeedback = countOpenFeedbackForIteration(latest);
+      return {
+        proj,
+        latest,
+        latestStatus,
+        latestDocsCount,
+        latestFeedback
+      };
+    });
+  }, [projects]);
+
   const projectCards = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return projects
-      .filter((p) => {
-        if (!q) return true;
-        return (
-          p.name.toLowerCase().includes(q) ||
-          p.id.toLowerCase().includes(q) ||
-          (p.description || '').toLowerCase().includes(q)
-        );
-      })
-      .map((proj) => {
-        const latest = proj.iterations[proj.iterations.length - 1] || null;
-        const latestStatus = latest ? IterationModel.getIterationStatusInfo(latest.meta.status) : null;
-        const latestDocsCount = latest ? Object.keys(latest.textMap || {}).length : 0;
-        const latestFeedback = countOpenFeedbackForIteration(latest);
-        return {
-          proj,
-          latest,
-          latestStatus,
-          latestDocsCount,
-          latestFeedback
-        };
-      });
-  }, [projects, query]);
+    if (!q) return allProjectCards;
+    return allProjectCards.filter(({ proj }) => (
+      proj.name.toLowerCase().includes(q) ||
+      proj.id.toLowerCase().includes(q) ||
+      (proj.description || '').toLowerCase().includes(q)
+    ));
+  }, [allProjectCards, query]);
 
   return (
     <div className="project-picker-view">

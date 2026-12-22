@@ -2,6 +2,8 @@
  * 1. DIFF ENGINE (Linear-space Myers + Patience + Word-Diff + Hunks + Split)
  * ======================================================================== */
 
+import { PerfLogger } from '../utils/perfLogger.js';
+
 const MAX_D = 1500;
 const MAX_MYERS_STEPS = 1200000;
 
@@ -410,12 +412,15 @@ function tokenizeWords(line) {
 }
 
 function wordDiff(oldLine, newLine) {
+  const perfT0 = PerfLogger.isEnabled() ? PerfLogger.now() : 0;
   const a = tokenizeWords(oldLine);
   const b = tokenizeWords(newLine);
   if (a.length === 0 && b.length === 0) {
+    if (perfT0) PerfLogger.addAccum('diffEngine.wordDiff', PerfLogger.now() - perfT0);
     return { oldParts: [], newParts: [], similarity: 1 };
   }
   if (a.length === 0 || b.length === 0) {
+    if (perfT0) PerfLogger.addAccum('diffEngine.wordDiff', PerfLogger.now() - perfT0);
     return {
       oldParts: a.length ? [{ text: oldLine, changed: true }] : [],
       newParts: b.length ? [{ text: newLine, changed: true }] : [],
@@ -456,10 +461,12 @@ function wordDiff(oldLine, newLine) {
   }
   const denom = 2 * eqChars + changedChars;
   const similarity = denom === 0 ? (oldLine === newLine ? 1 : 0.5) : (2 * eqChars) / denom;
+  if (perfT0) PerfLogger.addAccum('diffEngine.wordDiff', PerfLogger.now() - perfT0);
   return { oldParts, newParts, similarity };
 }
 
 function matchDeleteInsertBlock(dels, inss, minSim) {
+  const perfT0 = PerfLogger.isEnabled() ? PerfLogger.now() : 0;
   const threshold = typeof minSim === 'number' ? minSim : 0.40;
   const nD = dels.length;
   const nI = inss.length;
@@ -473,6 +480,7 @@ function matchDeleteInsertBlock(dels, inss, minSim) {
         greedy.push({ dIdx: p, iIdx: p, wd: gwd });
       }
     }
+    if (perfT0) PerfLogger.addAccum('diffEngine.matchDeleteInsertBlock', PerfLogger.now() - perfT0);
     return greedy;
   }
 
@@ -527,6 +535,7 @@ function matchDeleteInsertBlock(dels, inss, minSim) {
       pc++;
     }
   }
+  if (perfT0) PerfLogger.addAccum('diffEngine.matchDeleteInsertBlock', PerfLogger.now() - perfT0);
   return pairs;
 }
 
@@ -546,6 +555,22 @@ function splitMergedBlankEquals(ops, ignoreWs) {
     if (dels.length === 0 || inss.length === 0) {
       for (let a = 0; a < dels.length; a++) out.push(dels[a]);
       for (let b = 0; b < inss.length; b++) out.push(inss[b]);
+      continue;
+    }
+
+    let hasDelBlank = false;
+    for (let db = 0; db < dels.length; db++) {
+      if (!dels[db].text.trim()) { hasDelBlank = true; break; }
+    }
+    let hasInsBlank = false;
+    if (hasDelBlank) {
+      for (let ib = 0; ib < inss.length; ib++) {
+        if (!inss[ib].text.trim()) { hasInsBlank = true; break; }
+      }
+    }
+    if (!hasDelBlank || !hasInsBlank) {
+      for (let a0 = 0; a0 < dels.length; a0++) out.push(dels[a0]);
+      for (let b0 = 0; b0 < inss.length; b0++) out.push(inss[b0]);
       continue;
     }
 

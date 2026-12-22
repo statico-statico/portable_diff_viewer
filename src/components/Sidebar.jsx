@@ -9,7 +9,7 @@ const STATUS_BADGE_MAP = {
   baseline: ['B', 'status-B']
 };
 
-export default function Sidebar({
+function Sidebar({
   open,
   files,
   allFilesCount,
@@ -142,3 +142,5 @@ export default function Sidebar({
     </aside>
   );
 }
+
+export default React.memo(Sidebar);

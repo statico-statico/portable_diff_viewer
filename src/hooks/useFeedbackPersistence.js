@@ -19,6 +19,15 @@ function formatFeedbackChangeSummary(res) {
   return parts.join(', ');
 }
 
+function feedbackEntriesEqual(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].filename !== b[i].filename || a[i].rawText !== b[i].rawText) return false;
+  }
+  return true;
+}
+
 export function useFeedbackPersistence({
   feedbackMgr,
   bumpFeedback,
@@ -98,28 +107,32 @@ export function useFeedbackPersistence({
           ProjectLoader.scanProjectUpdatesFromHandle(ws.rootDirHandle, proj)
         ]);
 
-        setWorkspace((prev) => ({
-          ...prev,
-          projects: prev.projects.map((p) => {
-            if (p.id !== proj.id) return p;
-            const metaPatchMap = Object.create(null);
-            scan.updatedMetas.forEach((u) => { metaPatchMap[u.id] = u.nextMeta; });
-            let nextIters = p.iterations.map((it) => {
-              let updated = it;
-              if (it.id === tgt.id) updated = { ...updated, feedbackJsonEntries: jsonEntries };
-              if (metaPatchMap[it.id]) updated = { ...updated, meta: metaPatchMap[it.id] };
-              return updated;
-            });
-            if (scan.newIterations.length > 0) {
-              const existingIds = new Set(nextIters.map((x) => x.id));
-              const added = scan.newIterations.filter((x) => !existingIds.has(x.id));
-              if (added.length > 0) {
-                nextIters = IterationModel.sortIterations(nextIters.concat(added));
+        const feedbackChanged = !feedbackEntriesEqual(tgt.feedbackJsonEntries, jsonEntries);
+        const hasProjectUpdates = feedbackChanged || scan.updatedMetas.length > 0 || scan.newIterations.length > 0;
+        if (hasProjectUpdates) {
+          setWorkspace((prev) => ({
+            ...prev,
+            projects: prev.projects.map((p) => {
+              if (p.id !== proj.id) return p;
+              const metaPatchMap = Object.create(null);
+              scan.updatedMetas.forEach((u) => { metaPatchMap[u.id] = u.nextMeta; });
+              let nextIters = p.iterations.map((it) => {
+                let updated = it;
+                if (feedbackChanged && it.id === tgt.id) updated = { ...updated, feedbackJsonEntries: jsonEntries };
+                if (metaPatchMap[it.id]) updated = { ...updated, meta: metaPatchMap[it.id] };
+                return updated;
+              });
+              if (scan.newIterations.length > 0) {
+                const existingIds = new Set(nextIters.map((x) => x.id));
+                const added = scan.newIterations.filter((x) => !existingIds.has(x.id));
+                if (added.length > 0) {
+                  nextIters = IterationModel.sortIterations(nextIters.concat(added));
+                }
               }
-            }
-            return { ...p, iterations: nextIters };
-          })
-        }));
+              return { ...p, iterations: nextIters };
+            })
+          }));
+        }
 
         const res = feedbackMgr.importFeedbackPayloads(
           jsonEntries.map((it) => ({ filename: it.filename, data: it.rawText }))
@@ -299,13 +312,19 @@ export function useFeedbackPersistence({
     showToast(`Importados ${res.importedFiles} ficheros (${res.addedComments} nuevos, ${res.skippedInvalid} omitidos).`);
   }, [feedbackMgr, bumpFeedback, showToast]);
 
-  const handleConfirmSnapshot = useCallback(({ title, note, includeComments, includeAllIterations }) => {
+  const handleConfirmSnapshot = useCallback(async ({ title, note, includeComments, includeAllIterations }) => {
     if (!activeProject || !targetIteration) return;
     const shell = (typeof window !== 'undefined' && window.__INITIAL_SHELL_HTML__) || '';
     if (!shell) {
       showToast('Plantilla HTML no disponible para exportar.');
       return;
     }
+
+    const hydratedProject = await ProjectLoader.hydrateProjectAssetsForSnapshot(activeProject, {
+      includeAllIterations,
+      selectedBaseId,
+      selectedTargetId
+    });
 
     const currentTargetFeedback = includeComments
       ? feedbackMgr.exportFeedbackJson({
@@ -316,7 +335,7 @@ export function useFeedbackPersistence({
       : null;
 
     const payload = SnapshotExporter.buildProjectSnapshotPayload({
-      project: activeProject,
+      project: hydratedProject,
       selectedBaseId,
       selectedTargetId,
       includeAllIterations,

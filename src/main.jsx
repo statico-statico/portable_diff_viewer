@@ -18,7 +18,10 @@ import { FeedbackManager } from './core/feedbackManager.js';
 import { CommentRelocator } from './core/commentRelocator.js';
 import { SnapshotExporter } from './core/snapshotExporter.js';
 import { AutoRefreshController } from './core/autoRefreshController.js';
+import { installPerfGlobal } from './utils/perfLogger.js';
 import App from './App.jsx';
+
+installPerfGlobal();
 
 // Capture clean HTML shell BEFORE React mounts or mutates DOM
 let initialShellHtml = '';

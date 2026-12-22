@@ -5,8 +5,13 @@
 import { IterationModel } from './iterationModel.js';
 import { ProjectLoader } from './projectLoader.js';
 import { FeedbackManager } from './feedbackManager.js';
+import { PerfLogger } from '../utils/perfLogger.js';
 
 export function buildProjectExecutiveSummary(project, options) {
+  const perfTimer = PerfLogger.start('projectSummary.build', {
+    projectId: project ? project.id : '',
+    iterations: project && Array.isArray(project.iterations) ? project.iterations.length : 0
+  });
   const opts = options || {};
   const includeNonMd = Boolean(opts.includeNonMd);
   const iterations = project && Array.isArray(project.iterations) ? project.iterations : [];
@@ -104,6 +109,7 @@ export function buildProjectExecutiveSummary(project, options) {
   }
 
   const latestRow = rows.length > 0 ? rows[rows.length - 1] : null;
+  if (perfTimer) perfTimer.end({ rows: rows.length });
   return {
     generatedAt: new Date().toISOString(),
     projectId: project ? project.id : '',

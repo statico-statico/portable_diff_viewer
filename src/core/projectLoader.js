@@ -4,6 +4,7 @@
 
 import { DiffEngine } from './diffEngine.js';
 import { IterationModel } from './iterationModel.js';
+import { PerfLogger } from '../utils/perfLogger.js';
 
 const FEEDBACK_ALIASES = ['feedback', 'comentarios', 'comments', 'reviews'];
 const PROJECTS_WRAPPER_ALIASES = ['proyectos', 'projects'];
@@ -138,10 +139,200 @@ function hasIterationSubdirAtRoot(entries) {
   return false;
 }
 
+const IO_CONCURRENCY = 12;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+async function runWithConcurrency(items, limit, worker) {
+  const list = items || [];
+  if (list.length === 0) return [];
+  const results = new Array(list.length);
+  const workerCount = Math.min(Math.max(1, limit || IO_CONCURRENCY), list.length);
+  let nextIdx = 0;
+
+  async function runOne() {
+    while (nextIdx < list.length) {
+      const idx = nextIdx++;
+      results[idx] = await worker(list[idx], idx);
+    }
+  }
+
+  const workers = new Array(workerCount);
+  for (let i = 0; i < workerCount; i++) workers[i] = runOne();
+  await Promise.all(workers);
+  return results;
+}
+
+function resolveRelativeAssetPath(docPath, rawSrc) {
+  let clean = String(rawSrc || '').trim().split('#')[0].split('?')[0].replace(/\\/g, '/');
+  try { clean = decodeURIComponent(clean); } catch {}
+  if (!clean) return '';
+  if (clean.charAt(0) === '/') return clean.replace(/^\/+/, '');
+  let docDir = '';
+  const dNorm = String(docPath || '').replace(/\\/g, '/');
+  const lastSlash = dNorm.lastIndexOf('/');
+  if (lastSlash !== -1) docDir = dNorm.slice(0, lastSlash);
+  const combined = docDir ? `${docDir}/${clean}` : clean;
+  const parts = combined.split('/');
+  const stack = [];
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (stack.length > 0 && stack[stack.length - 1] !== '..') stack.pop();
+      else stack.push('..');
+    } else {
+      stack.push(seg);
+    }
+  }
+  return stack.join('/');
+}
+
+function extractReferencedAssetPaths(docPath, text) {
+  if (!text) return [];
+  const found = new Set();
+  const srcStr = String(text);
+  const mdRe = /!\[[^\]]*\]\(\s*<?([^>\s)]+)>?(?:\s+["'][^"']*["'])?\s*\)/g;
+  const htmlRe = /<img[^>]+src=["']([^"']+)["']/gi;
+  let m;
+  function pushRaw(raw) {
+    if (!raw) return;
+    const lower = raw.toLowerCase();
+    if (/^(?:https?:|data:|javascript:|vbscript:)/.test(lower)) return;
+    const resolved = resolveRelativeAssetPath(docPath, raw);
+    if (!resolved) return;
+    found.add(resolved);
+    const noParent = resolved.replace(/^(\.\.\/)+/, '');
+    if (noParent) found.add(noParent);
+  }
+  while ((m = mdRe.exec(srcStr)) !== null) pushRaw(m[1]);
+  while ((m = htmlRe.exec(srcStr)) !== null) pushRaw(m[1]);
+  return Array.from(found);
+}
+
+function getFileFromEntry(entry) {
+  return new Promise((resolve) => {
+    if (!entry || typeof entry.file !== 'function') {
+      resolve(null);
+      return;
+    }
+    entry.file((file) => resolve(file), () => resolve(null));
+  });
+}
+
+async function loadAssetFromDescriptor(desc, relPath) {
+  if (!desc) return null;
+  let file = desc.assetFile || null;
+  if (!file && desc.assetHandle && typeof desc.assetHandle.getFile === 'function') {
+    try { file = await desc.assetHandle.getFile(); } catch { file = null; }
+  }
+  if (!file && desc.assetEntry) {
+    file = await getFileFromEntry(desc.assetEntry);
+  }
+  if (!file || file.size > MAX_FILE_BYTES) return null;
+  return readFileAsDataUrl(file, relPath);
+}
+
+function attachLazyAsset(loadersMap, relPath, item) {
+  if (!item.assetHandle && !item.assetEntry && !item.assetFile) return;
+  loadersMap[relPath] = {
+    assetHandle: item.assetHandle || null,
+    assetEntry: item.assetEntry || null,
+    assetFile: item.assetFile || null
+  };
+}
+
+function copyAssetMeta(item) {
+  return {
+    isAsset: Boolean(item.isAsset),
+    dataUrl: item.dataUrl || null,
+    assetHandle: item.assetHandle || null,
+    assetEntry: item.assetEntry || null,
+    assetFile: item.assetFile || null
+  };
+}
+
+async function loadAssetsForDocument({ docPath, oldDocPath, oldText, newText, baseIteration, targetIteration, project }) {
+  const candidates = Array.from(new Set(
+    extractReferencedAssetPaths(oldDocPath || docPath, oldText).concat(extractReferencedAssetPaths(docPath, newText))
+  ));
+  if (candidates.length === 0) return false;
+
+  const tasks = [];
+  function queueFromContainer(assetsMap, loadersMap, relPath) {
+    if (!assetsMap || !loadersMap) return;
+    if (assetsMap[relPath]) return;
+    const desc = loadersMap[relPath];
+    if (!desc) return;
+    tasks.push({ assetsMap, loadersMap, relPath, desc });
+  }
+
+  for (let i = 0; i < candidates.length; i++) {
+    const p = candidates[i];
+    if (baseIteration) queueFromContainer(baseIteration.assets, baseIteration.assetLoaders, p);
+    if (targetIteration) queueFromContainer(targetIteration.assets, targetIteration.assetLoaders, p);
+    if (project) queueFromContainer(project.sharedAssets, project.sharedAssetLoaders, p);
+  }
+  if (tasks.length === 0) return false;
+
+  const perfTimer = PerfLogger.start('io.lazyLoadDocAssets', { count: tasks.length, path: docPath });
+  let loadedAny = false;
+  await runWithConcurrency(tasks, 8, async (task) => {
+    const dataUrl = await loadAssetFromDescriptor(task.desc, task.relPath);
+    if (dataUrl) {
+      task.assetsMap[task.relPath] = dataUrl;
+      delete task.loadersMap[task.relPath];
+      loadedAny = true;
+    }
+  });
+  if (perfTimer) perfTimer.end({ loadedAny });
+  return loadedAny;
+}
+
+async function hydrateProjectAssetsForSnapshot(project, { includeAllIterations, selectedBaseId, selectedTargetId }) {
+  if (!project) return project;
+  const targetIterIds = includeAllIterations
+    ? new Set((project.iterations || []).map((it) => it.id))
+    : new Set([selectedBaseId, selectedTargetId].filter(Boolean));
+
+  const sharedAssets = Object.assign(Object.create(null), project.sharedAssets || {});
+  const sharedLoaders = project.sharedAssetLoaders || {};
+  const tasks = [];
+
+  Object.keys(sharedLoaders).forEach((rel) => {
+    if (!sharedAssets[rel]) {
+      tasks.push({ target: sharedAssets, rel, desc: sharedLoaders[rel] });
+    }
+  });
+
+  const hydratedIterations = (project.iterations || []).map((it) => {
+    const assets = Object.assign(Object.create(null), it.assets || {});
+    if (targetIterIds.has(it.id) && it.assetLoaders) {
+      Object.keys(it.assetLoaders).forEach((rel) => {
+        if (!assets[rel]) {
+          tasks.push({ target: assets, rel, desc: it.assetLoaders[rel] });
+        }
+      });
+    }
+    return { ...it, assets };
+  });
+
+  if (tasks.length > 0) {
+    const perfTimer = PerfLogger.start('io.hydrateSnapshotAssets', { count: tasks.length });
+    await runWithConcurrency(tasks, 8, async (task) => {
+      const dataUrl = await loadAssetFromDescriptor(task.desc, task.rel);
+      if (dataUrl) task.target[task.rel] = dataUrl;
+    });
+    if (perfTimer) perfTimer.end();
+  }
+
+  return { ...project, sharedAssets, iterations: hydratedIterations };
+}
+
 function buildProjectFromEntries(projectId, projectEntries, dirSegments) {
   let projectMetaRaw = null;
   const iterBuckets = Object.create(null);
   const sharedAssets = Object.create(null);
+  const sharedAssetLoaders = Object.create(null);
 
   for (let i = 0; i < projectEntries.length; i++) {
     const item = projectEntries[i];
@@ -151,8 +342,9 @@ function buildProjectFromEntries(projectId, projectEntries, dirSegments) {
     if (slash === -1) {
       if (rel.toLowerCase() === 'project.json' && !isBinaryContent(item.text)) {
         projectMetaRaw = item.text;
-      } else if (item.isAsset && item.dataUrl) {
-        sharedAssets[rel] = item.dataUrl;
+      } else if (item.isAsset) {
+        if (item.dataUrl) sharedAssets[rel] = item.dataUrl;
+        else attachLazyAsset(sharedAssetLoaders, rel, item);
       }
       continue;
     }
@@ -170,6 +362,7 @@ function buildProjectFromEntries(projectId, projectEntries, dirSegments) {
           metaRaw: null,
           textMap: Object.create(null),
           assets: Object.create(null),
+          assetLoaders: Object.create(null),
           feedbackJsonEntries: []
         };
       }
@@ -192,13 +385,15 @@ function buildProjectFromEntries(projectId, projectEntries, dirSegments) {
         }
       }
 
-      if (item.isAsset && item.dataUrl) {
-        bucket.assets[restPath] = item.dataUrl;
+      if (item.isAsset) {
+        if (item.dataUrl) bucket.assets[restPath] = item.dataUrl;
+        else attachLazyAsset(bucket.assetLoaders, restPath, item);
       } else if (!isBinaryContent(item.text) && isSupportedTextFile(restPath)) {
         bucket.textMap[restPath] = item.text;
       }
-    } else if (item.isAsset && item.dataUrl) {
-      sharedAssets[rel] = item.dataUrl;
+    } else if (item.isAsset) {
+      if (item.dataUrl) sharedAssets[rel] = item.dataUrl;
+      else attachLazyAsset(sharedAssetLoaders, rel, item);
     }
   }
 
@@ -212,6 +407,7 @@ function buildProjectFromEntries(projectId, projectEntries, dirSegments) {
         meta,
         textMap: b.textMap,
         assets: b.assets,
+        assetLoaders: b.assetLoaders,
         feedbackJsonEntries: b.feedbackJsonEntries.sort((a, bEntry) => a.filename.localeCompare(bEntry.filename, 'es'))
       };
     })
@@ -225,6 +421,7 @@ function buildProjectFromEntries(projectId, projectEntries, dirSegments) {
     meta,
     dirSegments: dirSegments || [],
     sharedAssets,
+    sharedAssetLoaders,
     iterations
   };
 }
@@ -239,12 +436,7 @@ function collectProjectsUnder(entries, baseDirSegments) {
     const rest = item.relativePath.slice(slash + 1);
     if (!rest) continue;
     if (!byFolder[top]) byFolder[top] = [];
-    byFolder[top].push({
-      relativePath: rest,
-      text: item.text,
-      isAsset: item.isAsset,
-      dataUrl: item.dataUrl
-    });
+    byFolder[top].push(Object.assign({ relativePath: rest, text: item.text }, copyAssetMeta(item)));
   }
 
   const projects = [];
@@ -262,20 +454,20 @@ function collectProjectsUnder(entries, baseDirSegments) {
 }
 
 function classifyWorkspaceEntries(entries) {
+  const perfTimer = PerfLogger.start('io.classifyWorkspaceEntries', { entries: (entries || []).length });
   let cleaned = [];
   for (let i = 0; i < (entries || []).length; i++) {
     const e = entries[i];
     const p = normalizePath(e.relativePath);
     if (!p || isIgnoredPath(p)) continue;
-    cleaned.push({
+    cleaned.push(Object.assign({
       relativePath: p,
-      text: e.text,
-      isAsset: Boolean(e.isAsset),
-      dataUrl: e.dataUrl || null
-    });
+      text: e.text
+    }, copyAssetMeta(e)));
   }
 
   if (cleaned.length === 0) {
+    if (perfTimer) perfTimer.end({ ok: false });
     return {
       ok: false,
       error: 'No se encontraron iteraciones (ej. iteracion_1/, iteracion_2/) dentro de la carpeta seleccionada.'
@@ -295,12 +487,10 @@ function classifyWorkspaceEntries(entries) {
       if (allShare) {
         workspaceName = candidate;
         strippedRootPrefix = `${candidate}/`;
-        cleaned = cleaned.map((item) => ({
+        cleaned = cleaned.map((item) => Object.assign({
           relativePath: item.relativePath.slice(candidate.length + 1),
-          text: item.text,
-          isAsset: item.isAsset,
-          dataUrl: item.dataUrl
-        }));
+          text: item.text
+        }, copyAssetMeta(item)));
       }
     }
   }
@@ -309,6 +499,7 @@ function classifyWorkspaceEntries(entries) {
   if (hasIterationSubdirAtRoot(cleaned)) {
     const proj = buildProjectFromEntries(workspaceName || 'proyecto', cleaned, []);
     if (proj.iterations.length > 0) {
+      if (perfTimer) perfTimer.end({ ok: true, mode: 'single-project', projects: 1, iterations: proj.iterations.length });
       return {
         ok: true,
         mode: 'single-project',
@@ -329,12 +520,10 @@ function classifyWorkspaceEntries(entries) {
     const rest = rel.slice(slash + 1);
     if (PROJECTS_WRAPPER_ALIASES.indexOf(stripAccents(top)) !== -1 && rest) {
       if (!wrapperBuckets[top]) wrapperBuckets[top] = [];
-      wrapperBuckets[top].push({
+      wrapperBuckets[top].push(Object.assign({
         relativePath: rest,
-        text: cleaned[i].text,
-        isAsset: cleaned[i].isAsset,
-        dataUrl: cleaned[i].dataUrl
-      });
+        text: cleaned[i].text
+      }, copyAssetMeta(cleaned[i])));
     }
   }
 
@@ -343,6 +532,7 @@ function classifyWorkspaceEntries(entries) {
     const wName = wrapperNames[w];
     const nestedProjects = collectProjectsUnder(wrapperBuckets[wName], [wName]);
     if (nestedProjects.length > 0) {
+      if (perfTimer) perfTimer.end({ ok: true, mode: 'multi-project', projects: nestedProjects.length });
       return {
         ok: true,
         mode: 'multi-project',
@@ -356,6 +546,7 @@ function classifyWorkspaceEntries(entries) {
   // Case 3: User selected a multi-project folder directly containing proyecto_A/iteracion_1/, proyecto_B/iteracion_1/...
   const directProjects = collectProjectsUnder(cleaned, []);
   if (directProjects.length > 0) {
+    if (perfTimer) perfTimer.end({ ok: true, mode: 'multi-project', projects: directProjects.length });
     return {
       ok: true,
       mode: 'multi-project',
@@ -365,28 +556,72 @@ function classifyWorkspaceEntries(entries) {
     };
   }
 
+  if (perfTimer) perfTimer.end({ ok: false });
   return {
     ok: false,
     error: 'No se encontraron iteraciones (ej. iteracion_1/, iteracion_2/) dentro de la carpeta seleccionada.'
   };
 }
 
-function computeTextSimilarity(aText, bText) {
-  const aTrim = String(aText || '').trim();
-  const bTrim = String(bText || '').trim();
-  if (!aTrim && !bTrim) return 1;
-  if (!aTrim || !bTrim) return 0;
-  if (aTrim === bTrim) return 1;
-  const aSample = aTrim.slice(0, 12000);
-  const bSample = bTrim.slice(0, 12000);
-  const minLen = Math.min(aSample.length, bSample.length);
-  const maxLen = Math.max(aSample.length, bSample.length);
-  if (maxLen > 0 && minLen / maxLen < 0.35) return 0;
-  return DiffEngine.wordDiff(aSample, bSample).similarity;
+function buildRenameProfile(text) {
+  const trimmed = String(text || '').trim();
+  const sample = trimmed.slice(0, 12000);
+  const tokens = sample ? DiffEngine.tokenizeWords(sample) : [];
+  const counts = new Map();
+  let totalNonWsChars = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok.trim()) continue;
+    counts.set(tok, (counts.get(tok) || 0) + 1);
+    totalNonWsChars += tok.length;
+  }
+  return { trimmed, sample, counts, totalNonWsChars };
+}
+
+function tokenDiceUpperBound(profA, profB) {
+  const total = profA.totalNonWsChars + profB.totalNonWsChars;
+  if (total === 0) return profA.sample === profB.sample ? 1 : 0.5;
+  const small = profA.counts.size <= profB.counts.size ? profA.counts : profB.counts;
+  const large = small === profA.counts ? profB.counts : profA.counts;
+  let sharedChars = 0;
+  small.forEach((cntA, tok) => {
+    const cntB = large.get(tok);
+    if (cntB) {
+      sharedChars += Math.min(cntA, cntB) * tok.length;
+    }
+  });
+  return (2 * sharedChars) / total;
+}
+
+function buildUnchangedFileRecord(filePath, text) {
+  const lines = DiffEngine.splitLines(text);
+  const ops = new Array(lines.length);
+  const splitRows = new Array(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const op = { type: 'equal', oldLine: i + 1, newLine: i + 1, text: lines[i] };
+    ops[i] = op;
+    splitRows[i] = { left: op, right: op };
+  }
+  return {
+    path: filePath,
+    isMarkdown: isMarkdownFile(filePath),
+    status: 'unchanged',
+    oldText: text,
+    newText: text,
+    additions: 0,
+    deletions: 0,
+    ops,
+    hunks: ops.length > 0 ? [{ type: 'collapsed', id: 'hunk_0', count: ops.length, ops: ops.slice() }] : [],
+    splitRows,
+    splitHunks: splitRows.length > 0 ? [{ type: 'collapsed', id: 'shunk_0', count: splitRows.length, rows: splitRows.slice() }] : []
+  };
 }
 
 function buildFileRecord(filePath, status, oldText, newText, ignoreWhitespace, contextLines, extra) {
+  const perfOn = PerfLogger.isEnabled();
+  const t0 = perfOn ? PerfLogger.now() : 0;
   const ops = DiffEngine.diffLines(oldText, newText, { ignoreWhitespace });
+  const t1 = perfOn ? PerfLogger.now() : 0;
   const annotatedOps = DiffEngine.annotateWordDiffs(ops);
   let additions = 0;
   let deletions = 0;
@@ -408,11 +643,21 @@ function buildFileRecord(filePath, status, oldText, newText, ignoreWhitespace, c
     splitRows,
     splitHunks: DiffEngine.buildSplitHunks(splitRows, contextLines)
   };
+  if (perfOn) {
+    PerfLogger.addAccum('comparison.diffLines', t1 - t0);
+    PerfLogger.addAccum('comparison.annotateAndSplit', PerfLogger.now() - t1);
+  }
   if (extra) Object.assign(rec, extra);
   return rec;
 }
 
 function computeComparison(beforeMap, afterMap, options) {
+  const perfOn = PerfLogger.isEnabled();
+  const perfTimer = perfOn ? PerfLogger.start('comparison.total') : null;
+  if (perfOn) {
+    PerfLogger.resetAccum('comparison.');
+    PerfLogger.resetAccum('diffEngine.');
+  }
   const opts = options || {};
   const includeNonMd = Boolean(opts.includeNonMd);
   const ignoreWhitespace = Boolean(opts.ignoreWhitespace);
@@ -489,7 +734,16 @@ function computeComparison(beforeMap, afterMap, options) {
       continue;
     }
 
-    const rec = buildFileRecord(filePath, 'unchanged', beforeMap[filePath], afterMap[filePath], ignoreWhitespace, contextLines);
+    const oldRaw = beforeMap[filePath];
+    const newRaw = afterMap[filePath];
+    if (!ignoreWhitespace && oldRaw === newRaw) {
+      stats.unchangedFiles++;
+      stats.totalFiles++;
+      files.push(buildUnchangedFileRecord(filePath, newRaw));
+      continue;
+    }
+
+    const rec = buildFileRecord(filePath, 'unchanged', oldRaw, newRaw, ignoreWhitespace, contextLines);
     if (rec.additions > 0 || rec.deletions > 0) {
       rec.status = 'modified';
       stats.modifiedFiles++;
@@ -506,18 +760,51 @@ function computeComparison(beforeMap, afterMap, options) {
   if (!baselineOnly) {
     const usedDel = new Set();
     const usedAdd = new Set();
+    const renT0 = perfOn ? PerfLogger.now() : 0;
+    let renamePairsChecked = 0;
+    let renameWordDiffCalls = 0;
     if (detectRenames && deletedCandidates.length > 0 && addedCandidates.length > 0) {
+      const delProfiles = deletedCandidates.map((p) => buildRenameProfile(beforeMap[p]));
+      const addProfiles = addedCandidates.map((p) => buildRenameProfile(afterMap[p]));
+      const delIsMd = deletedCandidates.map((p) => isMarkdownFile(p));
+      const addIsMd = addedCandidates.map((p) => isMarkdownFile(p));
       const pairScores = [];
       for (let di = 0; di < deletedCandidates.length; di++) {
         const dPath = deletedCandidates[di];
+        const pA = delProfiles[di];
         for (let ai = 0; ai < addedCandidates.length; ai++) {
+          if (delIsMd[di] !== addIsMd[ai]) continue;
           const aPath = addedCandidates[ai];
-          if (isMarkdownFile(dPath) !== isMarkdownFile(aPath)) continue;
-          const sim = computeTextSimilarity(beforeMap[dPath], afterMap[aPath]);
+          const pB = addProfiles[ai];
+          renamePairsChecked++;
+          let sim = 0;
+          if (!pA.trimmed && !pB.trimmed) {
+            sim = 1;
+          } else if (!pA.trimmed || !pB.trimmed) {
+            sim = 0;
+          } else if (pA.trimmed === pB.trimmed || pA.sample === pB.sample) {
+            sim = 1;
+          } else {
+            const minLen = Math.min(pA.sample.length, pB.sample.length);
+            const maxLen = Math.max(pA.sample.length, pB.sample.length);
+            if (maxLen > 0 && minLen / maxLen >= 0.35 && tokenDiceUpperBound(pA, pB) >= 0.59) {
+              renameWordDiffCalls++;
+              sim = DiffEngine.wordDiff(pA.sample, pB.sample).similarity;
+            }
+          }
           if (sim >= 0.60) {
             pairScores.push({ dPath, aPath, sim });
           }
         }
+      }
+      if (perfOn) {
+        PerfLogger.record('comparison.renameDetect', PerfLogger.now() - renT0, {
+          deleted: deletedCandidates.length,
+          added: addedCandidates.length,
+          pairsChecked: renamePairsChecked,
+          wordDiffCalls: renameWordDiffCalls,
+          candidates: pairScores.length
+        });
       }
       pairScores.sort((x, y) => y.sim - x.sim);
       for (let pi = 0; pi < pairScores.length; pi++) {
@@ -568,6 +855,20 @@ function computeComparison(beforeMap, afterMap, options) {
     files.sort((a, b) => a.path.localeCompare(b.path, 'es'));
   }
 
+  if (perfOn) {
+    PerfLogger.flushAccum('comparison.');
+    PerfLogger.flushAccum('diffEngine.');
+  }
+  if (perfTimer) {
+    perfTimer.end({
+      totalFiles: stats.totalFiles,
+      changed: stats.changedFiles,
+      unchanged: stats.unchangedFiles,
+      renamed: stats.renamedFiles,
+      baselineOnly,
+      ignoreWhitespace
+    });
+  }
   return { files, stats };
 }
 
@@ -684,10 +985,12 @@ function buildProjectFromTwoFiles(fileA, fileB) {
 }
 
 function searchContent(files, query, options) {
+  const perfTimer = PerfLogger.start('search.content', { files: (files || []).length, queryLen: (query || '').length });
   const opts = options || {};
   const changedOnly = Boolean(opts.changedOnly);
   const qNorm = stripAccents(query || '');
   if (!qNorm) {
+    if (perfTimer) perfTimer.end({ matches: 0 });
     return { query: query || '', totalFilesMatched: 0, totalMatches: 0, totalChangedMatches: 0, groups: [] };
   }
 
@@ -727,6 +1030,9 @@ function searchContent(files, query, options) {
     }
   }
 
+  if (perfTimer) {
+    perfTimer.end({ filesMatched: groups.length, matches: totalMatches, changedOnly });
+  }
   return {
     query: query || '',
     totalFilesMatched: groups.length,
@@ -749,32 +1055,93 @@ async function resolveSubdirHandle(rootDirHandle, segments, create) {
   return current;
 }
 
-async function readFromDirectoryHandle(dirHandle, prefix) {
-  const entries = [];
+async function collectDirectoryHandles(dirHandle, prefix, outFiles, stats) {
+  stats.dirs++;
   const base = prefix ? `${prefix}/` : '';
+  const subdirs = [];
   for await (const pair of dirHandle.entries()) {
     const name = pair[0];
     const handle = pair[1];
     const rel = base + name;
     if (isIgnoredPath(rel)) continue;
     if (handle.kind === 'directory') {
-      const sub = await readFromDirectoryHandle(handle, rel);
-      for (let i = 0; i < sub.length; i++) entries.push(sub[i]);
+      subdirs.push({ handle, rel });
     } else if (handle.kind === 'file') {
       if (isImageFile(rel)) {
-        const imgFile = await handle.getFile();
-        if (imgFile.size <= 5 * 1024 * 1024) {
-          const dataUrl = await readFileAsDataUrl(imgFile, rel);
-          if (dataUrl) entries.push({ relativePath: rel, isAsset: true, dataUrl });
-        }
+        outFiles.push({ rel, kind: 'image', handle });
       } else if (isSupportedTextFile(rel) || /\.json$/i.test(rel)) {
-        const file = await handle.getFile();
-        if (file.size <= 5 * 1024 * 1024) {
-          const text = await file.text();
-          entries.push({ relativePath: rel, text });
-        }
+        outFiles.push({ rel, kind: 'text', handle });
       }
     }
+  }
+  await runWithConcurrency(subdirs, IO_CONCURRENCY, (sd) =>
+    collectDirectoryHandles(sd.handle, sd.rel, outFiles, stats)
+  );
+}
+
+async function readFromDirectoryHandle(dirHandle, prefix, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const lazyAssets = Boolean(opts.lazyAssets);
+  const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+  const perfTimer = PerfLogger.start('io.readFromDirectoryHandle', { lazyAssets });
+  const stats = { files: 0, images: 0, lazyImages: 0, bytes: 0, dirs: 0 };
+
+  const tasks = [];
+  await collectDirectoryHandles(dirHandle, prefix || '', tasks, stats);
+
+  const entries = [];
+  const eagerTasks = [];
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i];
+    if (t.kind === 'image' && lazyAssets) {
+      entries.push({ relativePath: t.rel, isAsset: true, assetHandle: t.handle });
+      stats.lazyImages++;
+    } else {
+      eagerTasks.push(t);
+    }
+  }
+
+  let loaded = 0;
+  const total = eagerTasks.length;
+  if (onProgress) onProgress({ loaded: 0, total, imagesDeferred: stats.lazyImages });
+
+  const readResults = await runWithConcurrency(eagerTasks, IO_CONCURRENCY, async (t) => {
+    try {
+      const file = await t.handle.getFile();
+      if (file.size > MAX_FILE_BYTES) return null;
+      if (t.kind === 'image') {
+        const dataUrl = await readFileAsDataUrl(file, t.rel);
+        if (!dataUrl) return null;
+        stats.images++;
+        stats.bytes += file.size;
+        return { relativePath: t.rel, isAsset: true, dataUrl };
+      }
+      const text = await file.text();
+      stats.files++;
+      stats.bytes += file.size;
+      return { relativePath: t.rel, text };
+    } catch {
+      return null;
+    } finally {
+      loaded++;
+      if (onProgress && (loaded === total || loaded % 10 === 0)) {
+        onProgress({ loaded, total, imagesDeferred: stats.lazyImages });
+      }
+    }
+  });
+
+  for (let j = 0; j < readResults.length; j++) {
+    if (readResults[j]) entries.push(readResults[j]);
+  }
+
+  if (perfTimer) {
+    perfTimer.end({
+      files: stats.files,
+      images: stats.images,
+      lazyImages: stats.lazyImages,
+      dirs: stats.dirs,
+      totalMB: Math.round((stats.bytes / (1024 * 1024)) * 100) / 100
+    });
   }
   return entries;
 }
@@ -795,42 +1162,103 @@ function readAllDirectoryEntries(reader) {
   });
 }
 
-async function readFromWebkitEntry(entry, prefix) {
+async function collectWebkitEntries(entry, prefix, outFiles, stats) {
   const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-  if (isIgnoredPath(rel)) return [];
+  if (isIgnoredPath(rel)) return;
   if (entry.isFile) {
-    const isImg = isImageFile(rel);
-    if (!isImg && !isSupportedTextFile(rel) && !/\.json$/i.test(rel)) return [];
-    return new Promise((resolve) => {
-      entry.file((file) => {
-        if (file.size > 5 * 1024 * 1024) { resolve([]); return; }
-        if (isImg) {
-          readFileAsDataUrl(file, rel).then((dataUrl) => {
-            resolve(dataUrl ? [{ relativePath: rel, isAsset: true, dataUrl }] : []);
-          });
-          return;
-        }
-        file.text()
-          .then((text) => resolve([{ relativePath: rel, text }]))
-          .catch(() => resolve([]));
-      }, () => resolve([]));
-    });
+    if (isImageFile(rel)) outFiles.push({ rel, kind: 'image', entry });
+    else if (isSupportedTextFile(rel) || /\.json$/i.test(rel)) outFiles.push({ rel, kind: 'text', entry });
+    return;
   }
   if (entry.isDirectory) {
+    stats.dirs++;
     const reader = entry.createReader();
     const children = await readAllDirectoryEntries(reader);
-    const collected = [];
-    for (let i = 0; i < children.length; i++) {
-      const sub = await readFromWebkitEntry(children[i], rel);
-      for (let j = 0; j < sub.length; j++) collected.push(sub[j]);
-    }
-    return collected;
+    await runWithConcurrency(children, IO_CONCURRENCY, (child) =>
+      collectWebkitEntries(child, rel, outFiles, stats)
+    );
   }
-  return [];
 }
 
-async function readFromFileList(fileList, stripFirstFolder) {
+async function readFromWebkitEntry(entry, prefix, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const lazyAssets = Boolean(opts.lazyAssets);
+  const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+  const perfTimer = PerfLogger.start('io.readFromWebkitEntry', { lazyAssets });
+  const stats = { files: 0, images: 0, lazyImages: 0, bytes: 0, dirs: 0 };
+
+  const tasks = [];
+  await collectWebkitEntries(entry, prefix || '', tasks, stats);
+
   const entries = [];
+  const eagerTasks = [];
+  for (let i = 0; i < tasks.length; i++) {
+    const t = tasks[i];
+    if (t.kind === 'image' && lazyAssets) {
+      entries.push({ relativePath: t.rel, isAsset: true, assetEntry: t.entry });
+      stats.lazyImages++;
+    } else {
+      eagerTasks.push(t);
+    }
+  }
+
+  let loaded = 0;
+  const total = eagerTasks.length;
+  if (onProgress) onProgress({ loaded: 0, total, imagesDeferred: stats.lazyImages });
+
+  const readResults = await runWithConcurrency(eagerTasks, IO_CONCURRENCY, async (t) => {
+    try {
+      const file = await getFileFromEntry(t.entry);
+      if (!file || file.size > MAX_FILE_BYTES) return null;
+      if (t.kind === 'image') {
+        const dataUrl = await readFileAsDataUrl(file, t.rel);
+        if (!dataUrl) return null;
+        stats.images++;
+        stats.bytes += file.size;
+        return { relativePath: t.rel, isAsset: true, dataUrl };
+      }
+      const text = await file.text();
+      stats.files++;
+      stats.bytes += file.size;
+      return { relativePath: t.rel, text };
+    } catch {
+      return null;
+    } finally {
+      loaded++;
+      if (onProgress && (loaded === total || loaded % 10 === 0)) {
+        onProgress({ loaded, total, imagesDeferred: stats.lazyImages });
+      }
+    }
+  });
+
+  for (let j = 0; j < readResults.length; j++) {
+    if (readResults[j]) entries.push(readResults[j]);
+  }
+
+  if (perfTimer) {
+    perfTimer.end({
+      files: stats.files,
+      images: stats.images,
+      lazyImages: stats.lazyImages,
+      dirs: stats.dirs,
+      totalMB: Math.round((stats.bytes / (1024 * 1024)) * 100) / 100
+    });
+  }
+  return entries;
+}
+
+async function readFromFileList(fileList, stripFirstFolder, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const lazyAssets = Boolean(opts.lazyAssets);
+  const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+  const perfTimer = PerfLogger.start('io.readFromFileList', { listLength: fileList ? fileList.length : 0, lazyAssets });
+  let files = 0;
+  let images = 0;
+  let lazyImages = 0;
+  let bytes = 0;
+  const entries = [];
+  const eagerTasks = [];
+
   for (let i = 0; i < fileList.length; i++) {
     const f = fileList[i];
     let rel = normalizePath(f.webkitRelativePath || f.name);
@@ -840,14 +1268,53 @@ async function readFromFileList(fileList, stripFirstFolder) {
     if (!rel || isIgnoredPath(rel)) continue;
     const isImg = isImageFile(rel);
     if (!isImg && !isSupportedTextFile(rel) && !/\.json$/i.test(rel)) continue;
-    if (f.size > 5 * 1024 * 1024) continue;
-    if (isImg) {
-      const imgUrl = await readFileAsDataUrl(f, rel);
-      if (imgUrl) entries.push({ relativePath: rel, isAsset: true, dataUrl: imgUrl });
-      continue;
+    if (f.size > MAX_FILE_BYTES) continue;
+    if (isImg && lazyAssets) {
+      entries.push({ relativePath: rel, isAsset: true, assetFile: f });
+      lazyImages++;
+    } else {
+      eagerTasks.push({ rel, isImg, file: f });
     }
-    const text = await f.text();
-    entries.push({ relativePath: rel, text });
+  }
+
+  let loaded = 0;
+  const total = eagerTasks.length;
+  if (onProgress) onProgress({ loaded: 0, total, imagesDeferred: lazyImages });
+
+  const readResults = await runWithConcurrency(eagerTasks, IO_CONCURRENCY, async (t) => {
+    try {
+      if (t.isImg) {
+        const imgUrl = await readFileAsDataUrl(t.file, t.rel);
+        if (!imgUrl) return null;
+        images++;
+        bytes += t.file.size;
+        return { relativePath: t.rel, isAsset: true, dataUrl: imgUrl };
+      }
+      const text = await t.file.text();
+      files++;
+      bytes += t.file.size;
+      return { relativePath: t.rel, text };
+    } catch {
+      return null;
+    } finally {
+      loaded++;
+      if (onProgress && (loaded === total || loaded % 10 === 0)) {
+        onProgress({ loaded, total, imagesDeferred: lazyImages });
+      }
+    }
+  });
+
+  for (let j = 0; j < readResults.length; j++) {
+    if (readResults[j]) entries.push(readResults[j]);
+  }
+
+  if (perfTimer) {
+    perfTimer.end({
+      files,
+      images,
+      lazyImages,
+      totalMB: Math.round((bytes / (1024 * 1024)) * 100) / 100
+    });
   }
   return entries;
 }
@@ -988,14 +1455,17 @@ async function createProjectInHandle(rootDirHandle, wrapperSegments, { slug, nam
 }
 
 async function scanProjectUpdatesFromHandle(rootDirHandle, project) {
+  const perfTimer = PerfLogger.start('autoRefresh.scanProjectUpdates');
   const updatedMetas = [];
   const newIterations = [];
   if (!rootDirHandle || !project || typeof rootDirHandle.getDirectoryHandle !== 'function') {
+    if (perfTimer) perfTimer.end({ skipped: true });
     return { updatedMetas, newIterations };
   }
 
   const projHandle = await resolveSubdirHandle(rootDirHandle, project.dirSegments || [], false);
   if (!projHandle || typeof projHandle.entries !== 'function') {
+    if (perfTimer) perfTimer.end({ skipped: true });
     return { updatedMetas, newIterations };
   }
 
@@ -1028,10 +1498,11 @@ async function scanProjectUpdatesFromHandle(rootDirHandle, project) {
       } catch {}
     } else {
       try {
-        const rawEntries = await readFromDirectoryHandle(handle, '');
+        const rawEntries = await readFromDirectoryHandle(handle, '', { lazyAssets: true });
         let metaRaw = null;
         const textMap = Object.create(null);
         const assets = Object.create(null);
+        const assetLoaders = Object.create(null);
         const feedbackJsonEntries = [];
 
         for (let i = 0; i < rawEntries.length; i++) {
@@ -1052,8 +1523,9 @@ async function scanProjectUpdatesFromHandle(rootDirHandle, project) {
               continue;
             }
           }
-          if (item.isAsset && item.dataUrl) {
-            assets[rel] = item.dataUrl;
+          if (item.isAsset) {
+            if (item.dataUrl) assets[rel] = item.dataUrl;
+            else attachLazyAsset(assetLoaders, rel, item);
           } else if (!isBinaryContent(item.text) && isSupportedTextFile(rel)) {
             textMap[rel] = item.text;
           }
@@ -1066,12 +1538,16 @@ async function scanProjectUpdatesFromHandle(rootDirHandle, project) {
           meta,
           textMap,
           assets,
+          assetLoaders,
           feedbackJsonEntries: feedbackJsonEntries.sort((a, b) => a.filename.localeCompare(b.filename, 'es'))
         });
       } catch {}
     }
   }
 
+  if (perfTimer) {
+    perfTimer.end({ updatedMetas: updatedMetas.length, newIterations: newIterations.length });
+  }
   return {
     updatedMetas,
     newIterations: IterationModel.sortIterations(newIterations)
@@ -1080,6 +1556,7 @@ async function scanProjectUpdatesFromHandle(rootDirHandle, project) {
 
 function computeFileEvolution(project, filePath) {
   if (!project || !filePath || !Array.isArray(project.iterations)) return [];
+  const perfTimer = PerfLogger.start('file.evolution', { iterations: project.iterations.length });
   const iterations = project.iterations;
   const out = [];
 
@@ -1166,6 +1643,7 @@ function computeFileEvolution(project, filePath) {
     }
   }
 
+  if (perfTimer) perfTimer.end({ path: filePath });
   return out;
 }
 
@@ -1190,6 +1668,9 @@ export const ProjectLoader = {
   readFromDirectoryHandle,
   readFromWebkitEntry,
   readFromFileList,
+  loadAssetsForDocument,
+  hydrateProjectAssetsForSnapshot,
+  extractReferencedAssetPaths,
   readFeedbackFromIterationHandle,
   writeFeedbackToIterationHandle,
   writeIterationMetaToHandle,

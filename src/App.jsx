@@ -14,6 +14,7 @@ import {
   mapCommentsToBlocks,
   threadKeyForTarget
 } from './utils/uiHelpers.js';
+import { PerfLogger } from './utils/perfLogger.js';
 
 import { useAutoRefresh } from './hooks/useAutoRefresh.js';
 import { useWorkspaceLoader } from './hooks/useWorkspaceLoader.js';
@@ -153,6 +154,7 @@ export default function App() {
 
   const [feedbackVersion, setFeedbackVersion] = useState(0);
   const bumpFeedback = useCallback(() => setFeedbackVersion((v) => v + 1), []);
+  const [assetsVersion, setAssetsVersion] = useState(0);
 
   const [author, setAuthorState] = useState(() => feedbackMgr.getAuthor());
   const setAuthor = useCallback((name) => {
@@ -271,6 +273,7 @@ export default function App() {
   const persistenceRef = useRef({});
   const autoRefreshCtrlRefBridge = useRef(null);
   const liveStateRef = useRef({});
+  const fileSwitchPerfRef = useRef(null);
 
   const ensureAuthorName = useCallback((cb) => {
     const current = feedbackMgr.getAuthor();
@@ -328,14 +331,16 @@ export default function App() {
     handleBackToProjects
   } = wsLoader;
 
+  const baseTextMap = baseIteration ? baseIteration.textMap : null;
+  const targetTextMap = targetIteration ? targetIteration.textMap : null;
   const comparison = useMemo(() => {
-    if (!targetIteration) return null;
+    if (!targetTextMap) return null;
     return ProjectLoader.computeComparison(
-      baseIteration ? baseIteration.textMap : {},
-      targetIteration.textMap,
+      baseTextMap || {},
+      targetTextMap,
       { includeNonMd, ignoreWhitespace, baselineOnly }
     );
-  }, [baseIteration, targetIteration, includeNonMd, ignoreWhitespace, baselineOnly]);
+  }, [baseTextMap, targetTextMap, includeNonMd, ignoreWhitespace, baselineOnly]);
 
   const handleOpenNewIterationFromNotif = useCallback((projectId, prevIter, newestIter) => {
     setSelectedBaseId(prevIter.id);
@@ -397,7 +402,12 @@ export default function App() {
       const s = liveStateRef.current;
       return Boolean(s.screen === 'workspace' && s.workspace.rootDirHandle && !s.workspace.isSnapshotMode && s.targetIteration);
     },
-    onTick: () => refreshFeedbackFromDisk({ isAuto: true, silentIfNoChanges: true }),
+    onTick: () => {
+      const perfTimer = PerfLogger.start('autoRefresh.tick');
+      return Promise.resolve(refreshFeedbackFromDisk({ isAuto: true, silentIfNoChanges: true })).finally(() => {
+        if (perfTimer) perfTimer.end();
+      });
+    },
     screen,
     rootDirHandle: workspace.rootDirHandle,
     isSnapshotMode: workspace.isSnapshotMode,
@@ -423,34 +433,119 @@ export default function App() {
     activeChangeIdxRef.current = -1;
   }, [comparison, baselineOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Pre-index root comments by file path once per feedbackVersion (O(files + comments))
+  const commentIndexByFile = useMemo(() => {
+    const byFile = new Map();
+    const roots = feedbackMgr.getComments({ onlyRoot: true });
+    for (let i = 0; i < roots.length; i++) {
+      const c = roots[i];
+      let bucket = byFile.get(c.file);
+      if (!bucket) {
+        bucket = { total: 0, open: 0, hasBlocker: false };
+        byFile.set(c.file, bucket);
+      }
+      bucket.total += 1;
+      if (!feedbackMgr.isCommentResolved(c.id)) {
+        bucket.open += 1;
+        if (c.category === 'blocker') bucket.hasBlocker = true;
+      }
+    }
+    return byFile;
+  }, [feedbackMgr, feedbackVersion]);
+
+  // Map renamed/active files to aggregated comment stats once per comparison/comment change
+  const fileCommentStatsMap = useMemo(() => {
+    const map = new Map();
+    if (!comparison) return map;
+    for (let i = 0; i < comparison.files.length; i++) {
+      const f = comparison.files[i];
+      const cur = commentIndexByFile.get(f.path);
+      const old = f.oldPath ? commentIndexByFile.get(f.oldPath) : null;
+      if (!cur && !old) continue;
+      map.set(f.path, {
+        total: (cur ? cur.total : 0) + (old ? old.total : 0),
+        open: (cur ? cur.open : 0) + (old ? old.open : 0),
+        hasBlocker: Boolean((cur && cur.hasBlocker) || (old && old.hasBlocker))
+      });
+    }
+    return map;
+  }, [comparison, commentIndexByFile]);
+
   // Filtered file list
   const filteredFiles = useMemo(() => {
     if (!comparison) return [];
+    const perfTimer = PerfLogger.start('sidebar.filteredFiles', {
+      totalFiles: comparison.files.length,
+      filterStatus,
+      queryLen: searchQuery.trim().length
+    });
     const q = searchQuery.trim().toLowerCase();
-    return comparison.files.filter((f) => {
+    const out = comparison.files.filter((f) => {
       if (q && f.path.toLowerCase().indexOf(q) === -1) return false;
       if (filterStatus === 'changed') return f.status !== 'unchanged';
       if (filterStatus === 'modified') return f.status === 'modified';
       if (filterStatus === 'added') return f.status === 'added';
       if (filterStatus === 'deleted') return f.status === 'deleted';
       if (filterStatus === 'has_comments') {
-        return feedbackMgr.getComments({ onlyRoot: true }).some(
-          (c) => c.file === f.path || (f.oldPath && c.file === f.oldPath)
-        );
+        const st = fileCommentStatsMap.get(f.path);
+        return Boolean(st && st.total > 0);
       }
       if (filterStatus === 'has_blockers') {
-        return feedbackMgr
-          .getComments({ onlyRoot: true, resolution: 'open' })
-          .some((c) => (c.file === f.path || (f.oldPath && c.file === f.oldPath)) && c.category === 'blocker');
+        const st = fileCommentStatsMap.get(f.path);
+        return Boolean(st && st.hasBlocker);
       }
       return true;
     });
-  }, [comparison, searchQuery, filterStatus, feedbackMgr, feedbackVersion]);
+    if (perfTimer) perfTimer.end({ matched: out.length });
+    return out;
+  }, [comparison, searchQuery, filterStatus, fileCommentStatsMap]);
+
+  // Measure file-switch commit-to-paint latency when perf logging is enabled
+  useEffect(() => {
+    if (!fileSwitchPerfRef.current) return;
+    const t = fileSwitchPerfRef.current;
+    fileSwitchPerfRef.current = null;
+    const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(() => t.end({ path: activePath, viewMode }))
+      : null;
+    if (rafId === null) t.end({ path: activePath, viewMode });
+    return () => {
+      if (rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [activePath, viewMode]);
+
+  // Attach scroll frame-drop tracker when workspace scroll container mounts
+  useEffect(() => {
+    if (screen !== 'workspace' || !diffScrollRef.current) return;
+    return PerfLogger.attachScrollTracker(diffScrollRef.current);
+  }, [screen]);
 
   const activeFile = useMemo(
     () => (comparison && activePath ? comparison.files.find((f) => f.path === activePath) || null : null),
     [comparison, activePath]
   );
+
+  // Lazy-load only the images referenced by the currently open Markdown document
+  useEffect(() => {
+    if (!activeFile || !activeFile.isMarkdown || workspace.isSnapshotMode) return;
+    let cancelled = false;
+    ProjectLoader.loadAssetsForDocument({
+      docPath: activeFile.path,
+      oldDocPath: activeFile.oldPath || activeFile.path,
+      oldText: activeFile.oldText,
+      newText: activeFile.newText,
+      baseIteration,
+      targetIteration,
+      project: activeProject
+    }).then((loadedAny) => {
+      if (!cancelled && loadedAny) {
+        setAssetsVersion((v) => v + 1);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeFile, baseIteration, targetIteration, activeProject, workspace.isSnapshotMode]);
 
   const activeFileEvolution = useMemo(
     () => (activeProject && activeFile ? ProjectLoader.computeFileEvolution(activeProject, activeFile.path) : []),
@@ -1026,16 +1121,11 @@ export default function App() {
     : 0;
 
   const getFileCommentBadge = useCallback((filePath) => {
-    const fObj = comparison ? comparison.files.find((f) => f.path === filePath) : null;
-    const list = feedbackMgr.getComments({ onlyRoot: true }).filter(
-      (c) => c.file === filePath || (fObj && fObj.oldPath && c.file === fObj.oldPath)
-    );
-    if (list.length === 0) return null;
-    const open = list.filter((c) => !feedbackMgr.isCommentResolved(c.id));
-    const hasBlocker = open.some((c) => c.category === 'blocker');
-    if (open.length === 0) return { text: `✓ ${list.length}`, hasBlocker: false };
-    return { text: `${hasBlocker ? '🔴 ' : '💬 '}${open.length}`, hasBlocker };
-  }, [comparison, feedbackMgr, feedbackVersion]);
+    const st = fileCommentStatsMap.get(filePath);
+    if (!st || st.total === 0) return null;
+    if (st.open === 0) return { text: `✓ ${st.total}`, hasBlocker: false };
+    return { text: `${st.hasBlocker ? '🔴 ' : '💬 '}${st.open}`, hasBlocker: st.hasBlocker };
+  }, [fileCommentStatsMap]);
 
   if (screen === 'landing') {
     return (
@@ -1220,6 +1310,9 @@ export default function App() {
           baselineOnly={baselineOnly}
           activePath={activePath}
           onSelectFile={(p) => {
+            if (p !== activePath) {
+              fileSwitchPerfRef.current = PerfLogger.start('file.switchPaint', { path: p, viewMode });
+            }
             setActivePath(p);
             setOpenComposer(null);
             activeChangeIdxRef.current = -1;
@@ -1364,6 +1457,7 @@ export default function App() {
                     beforeAssets={baseIteration ? baseIteration.assets : {}}
                     afterAssets={targetIteration ? targetIteration.assets : {}}
                     sharedAssets={activeProject ? activeProject.sharedAssets : {}}
+                    assetsVersion={assetsVersion}
                     beforeLabel={baseIteration ? baseIteration.id : 'Base'}
                     afterLabel={targetIteration ? targetIteration.id : 'Actual'}
                     baselineOnly={baselineOnly}

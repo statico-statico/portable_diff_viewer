@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MarkdownVisualDiff } from '../core/markdownVisualDiff.js';
 import { isSameTarget, mapCommentsToBlocks, threadKeyForTarget } from '../utils/uiHelpers.js';
+import { PerfLogger } from '../utils/perfLogger.js';
 import CommentThread, { BubbleButton } from './CommentThread.jsx';
 
 function collectSelectableTextNodes(rootEl, skipDel) {
@@ -57,11 +58,15 @@ function VisualBlock({
   useEffect(() => {
     const contentEl = contentRef.current;
     if (!contentEl) return;
+    const perfT0 = PerfLogger.isEnabled() ? PerfLogger.now() : 0;
     // Reset HTML cleanly before injecting quote marks
     contentEl.innerHTML = renderedHtml;
 
     const quoted = (blkComments || []).filter((c) => c.anchor && c.anchor.quote && c.anchor.quote.exact);
-    if (quoted.length === 0) return;
+    if (quoted.length === 0) {
+      if (perfT0) PerfLogger.addAccum('visualMarkdown.domReset', PerfLogger.now() - perfT0);
+      return;
+    }
 
     const skipDel = blk.status !== 'deleted';
     quoted.forEach((c) => {
@@ -138,6 +143,7 @@ function VisualBlock({
         }
       }
     });
+    if (perfT0) PerfLogger.addAccum('visualMarkdown.domReset', PerfLogger.now() - perfT0);
   }, [renderedHtml, blk.status, blkComments, threadKey, commentActions.isCommentResolved, onExpandThread]);
 
   const cls = `md-block-wrap${!cleanMode && blk.status !== 'equal' ? ` blk-${blk.status} change-anchor` : ''}`;
@@ -232,6 +238,7 @@ export default function VisualMarkdownView({
   beforeAssets,
   afterAssets,
   sharedAssets,
+  assetsVersion = 0,
   beforeLabel,
   afterLabel,
   baselineOnly,
@@ -250,8 +257,13 @@ export default function VisualMarkdownView({
   onImageClick
 }) {
   const cleanMode = visualSubmode === 'clean';
-  const blocks = useMemo(
-    () => MarkdownVisualDiff.diffMarkdownBlocks(file.oldText, file.newText, {
+  const blocks = useMemo(() => {
+    const perfTimer = PerfLogger.start('visualMarkdown.diffBlocks', {
+      path: file.path,
+      oldLen: (file.oldText || '').length,
+      newLen: (file.newText || '').length
+    });
+    const out = MarkdownVisualDiff.diffMarkdownBlocks(file.oldText, file.newText, {
       docPath: file.path,
       beforeAssets,
       afterAssets,
@@ -259,9 +271,15 @@ export default function VisualMarkdownView({
       beforeLabel,
       afterLabel,
       baselineOnly
-    }),
-    [file.path, file.oldText, file.newText, beforeAssets, afterAssets, sharedAssets, beforeLabel, afterLabel, baselineOnly]
-  );
+    });
+    if (perfTimer) perfTimer.end({ blocks: out.length });
+    return out;
+  }, [file.path, file.oldText, file.newText, beforeAssets, afterAssets, sharedAssets, assetsVersion, beforeLabel, afterLabel, baselineOnly]);
+
+  useEffect(() => {
+    if (!PerfLogger.isEnabled()) return;
+    PerfLogger.flushAccum('visualMarkdown.domReset');
+  });
 
   const commentsByBlock = useMemo(
     () => mapCommentsToBlocks(blocks, fileComments),

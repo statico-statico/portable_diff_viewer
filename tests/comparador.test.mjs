@@ -828,3 +828,99 @@ test('Carry-over recalculado: FeedbackManager y CommentRelocator preservan metad
   mgr.updateComment('cmt_co_1', { text: 'Editado por María' });
   assert.equal(mgr.exportFeedbackJson({ onlyCurrentAuthor: true, totalFiles: 1 }).comments.length, 1);
 });
+
+test('Perf Phase 1: pre-filtro Dice en renombrados y short-circuit de archivos idénticos', () => {
+  const makeDoc = (seed) => Array.from({ length: 120 }, (_, i) => `Seccion_${seed}_${i} texto_${seed}_${i * 7} detalle_${seed}`).join('\n');
+  const beforeMap = { 'sin-cambios.md': '# Igual\nLinea dos\n' };
+  const afterMap = { 'sin-cambios.md': '# Igual\nLinea dos\n' };
+
+  // 10 unrelated deleted vs 20 unrelated added large docs + 1 exact rename + 1 modified rename
+  for (let i = 0; i < 10; i++) beforeMap[`old-${i}.md`] = makeDoc(`del${i}`);
+  for (let j = 0; j < 20; j++) afterMap[`new-${j}.md`] = makeDoc(`add${j}`);
+  const exactDoc = makeDoc('exact_rename');
+  beforeMap['viejo-exacto.md'] = exactDoc;
+  afterMap['carpeta/nuevo-exacto.md'] = exactDoc;
+  const baseMod = Array.from({ length: 40 }, (_, i) => `Clausula comun ${i} sobre politica corporativa`).join('\n');
+  beforeMap['viejo-mod.md'] = baseMod;
+  afterMap['carpeta/nuevo-mod.md'] = baseMod.replace('Clausula comun 0', 'Clausula revisada 0');
+
+  const t0 = performance.now();
+  const cmp = ProjectLoader.computeComparison(beforeMap, afterMap);
+  const elapsedMs = performance.now() - t0;
+
+  assert.equal(cmp.stats.unchangedFiles, 1);
+  const unchanged = cmp.files.find((f) => f.path === 'sin-cambios.md');
+  assert.equal(unchanged.status, 'unchanged');
+  assert.equal(unchanged.ops.length, 2);
+  assert.equal(unchanged.hunks[0].type, 'collapsed');
+  assert.equal(unchanged.splitRows.length, 2);
+
+  assert.equal(cmp.stats.renamedFiles, 2);
+  const renExact = cmp.files.find((f) => f.path === 'carpeta/nuevo-exacto.md');
+  const renMod = cmp.files.find((f) => f.path === 'carpeta/nuevo-mod.md');
+  assert.equal(renExact.oldPath, 'viejo-exacto.md');
+  assert.equal(renExact.similarity, 1);
+  assert.equal(renMod.oldPath, 'viejo-mod.md');
+  assert.ok(renMod.similarity >= 0.60 && renMod.similarity < 1);
+  assert.ok(elapsedMs < 500, `Expected fast rename pre-filter, took ${elapsedMs.toFixed(1)} ms`);
+});
+
+test('Perf Phase 4: lectura paralela con lazyAssets, progress y extracción de imágenes referenciadas', async () => {
+  let imageGetFileCalls = 0;
+  const fakeImgHandle = {
+    kind: 'file',
+    async getFile() {
+      imageGetFileCalls++;
+      return { size: 10, name: 'diagrama.png' };
+    }
+  };
+  const fakeMdHandle = {
+    kind: 'file',
+    async getFile() {
+      return {
+        size: 40,
+        async text() {
+          return '# Guia\n![Flujo](../img/diagrama.png)\n';
+        }
+      };
+    }
+  };
+  const makeDir = (map) => ({
+    kind: 'directory',
+    async *entries() {
+      for (const [k, v] of Object.entries(map)) yield [k, v];
+    }
+  });
+  const rootHandle = makeDir({
+    iteracion_1: makeDir({
+      guias: makeDir({ 'uso.md': fakeMdHandle }),
+      img: makeDir({ 'diagrama.png': fakeImgHandle, 'no-usada.png': fakeImgHandle })
+    })
+  });
+
+  const progressCalls = [];
+  const entries = await ProjectLoader.readFromDirectoryHandle(rootHandle, '', {
+    lazyAssets: true,
+    onProgress: (p) => progressCalls.push(p)
+  });
+
+  assert.equal(imageGetFileCalls, 0, 'Lazy images must not call getFile() during initial folder scan');
+  assert.ok(progressCalls.length >= 2);
+  assert.equal(progressCalls[progressCalls.length - 1].loaded, 1);
+  assert.equal(progressCalls[progressCalls.length - 1].imagesDeferred, 2);
+
+  const ws = ProjectLoader.classifyWorkspaceEntries(entries);
+  assert.equal(ws.ok, true);
+  const iter1 = ws.projects[0].iterations[0];
+  assert.ok(iter1.assetLoaders['img/diagrama.png']);
+  assert.ok(iter1.assetLoaders['img/no-usada.png']);
+  assert.equal(iter1.assets['img/diagrama.png'], undefined);
+
+  const refs = ProjectLoader.extractReferencedAssetPaths(
+    'guias/uso.md',
+    '![Flujo](../img/diagrama.png)\n<img src="local.png" />\n![Web](https://example.com/a.png)'
+  );
+  assert.ok(refs.includes('img/diagrama.png'));
+  assert.ok(refs.includes('guias/local.png'));
+  assert.equal(refs.some((r) => r.includes('example.com')), false);
+});
