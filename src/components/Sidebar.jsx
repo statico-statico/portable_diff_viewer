@@ -11,6 +11,7 @@ const STATUS_BADGE_MAP = {
 
 function Sidebar({
   open,
+  onToggle,
   files,
   allFilesCount,
   reviewedCount,
@@ -25,7 +26,20 @@ function Sidebar({
   onToggleReviewed,
   getFileCommentBadge
 }) {
-  if (!open) return null;
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="sidebar-rail"
+        title="Mostrar lista de archivos"
+        aria-label="Mostrar lista de archivos"
+        onClick={onToggle}
+      >
+        <span aria-hidden="true">»</span>
+        <span className="rail-label">Archivos</span>
+      </button>
+    );
+  }
 
   const pct = allFilesCount ? Math.round((reviewedCount / allFilesCount) * 100) : 0;
 
@@ -99,6 +113,20 @@ function Sidebar({
 
   return (
     <aside className="sidebar">
+      <div className="sidebar-header">
+        <span className="sidebar-header-title">📁 Archivos ({files.length})</span>
+        {onToggle && (
+          <button
+            type="button"
+            className="panel-collapse-btn"
+            title="Ocultar lista de archivos"
+            aria-label="Ocultar lista de archivos"
+            onClick={onToggle}
+          >
+            «
+          </button>
+        )}
+      </div>
       <div className="sidebar-controls">
         <input
           className="search-input"

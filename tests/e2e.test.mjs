@@ -151,6 +151,26 @@ test('E2E Browser: comparador.html landing, snapshot v2.0, TOC, evolución, veri
       await page.locator('.file-item', { hasText: 'guia-capacidades-markdown.md' }).first().click();
       await page.waitForSelector('.md-callout-note');
       await page.waitForSelector('.md-toc-item.lvl-4');
+      // Verify sticky TOC stays visible when scrolling down and both left columns collapse/expand
+      const tocStaysVisible = await page.evaluate(() => {
+        const scroller = document.querySelector('.diff-scroll');
+        const toc = document.querySelector('.md-toc-sidebar');
+        if (!scroller || !toc) return false;
+        scroller.scrollTop = scroller.scrollHeight;
+        const sRect = scroller.getBoundingClientRect();
+        const tRect = toc.getBoundingClientRect();
+        scroller.scrollTop = 0;
+        return tRect.top >= sRect.top - 4 && tRect.bottom <= sRect.bottom + 4;
+      });
+      assert.equal(tocStaysVisible, true, 'El índice lateral sticky debe seguir visible al hacer scroll');
+      await page.click('button[aria-label="Ocultar índice del documento"]');
+      await page.waitForSelector('.md-toc-rail');
+      await page.click('.md-toc-rail');
+      await page.waitForSelector('.md-toc-sidebar');
+      await page.click('button[aria-label="Ocultar lista de archivos"]');
+      await page.waitForSelector('.sidebar-rail');
+      await page.click('.sidebar-rail');
+      await page.waitForSelector('.sidebar');
       // Compare iteracion_1 -> iteracion_2 to see frontmatter table diff and code line diff
       await page.selectOption('#sel-base-iter', 'iteracion_1');
       await page.selectOption('#sel-target-iter', 'iteracion_2');

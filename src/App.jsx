@@ -62,7 +62,8 @@ function loadUiPrefs(storage) {
     fullContext: true,
     ignoreWhitespace: false,
     includeNonMd: false,
-    sidebarOpen: true
+    sidebarOpen: true,
+    tocOpen: true
   };
   if (!storage || typeof storage.getItem !== 'function') return defaults;
   try {
@@ -74,7 +75,8 @@ function loadUiPrefs(storage) {
       fullContext: typeof parsed.fullContext === 'boolean' ? parsed.fullContext : defaults.fullContext,
       ignoreWhitespace: typeof parsed.ignoreWhitespace === 'boolean' ? parsed.ignoreWhitespace : defaults.ignoreWhitespace,
       includeNonMd: typeof parsed.includeNonMd === 'boolean' ? parsed.includeNonMd : defaults.includeNonMd,
-      sidebarOpen: typeof parsed.sidebarOpen === 'boolean' ? parsed.sidebarOpen : defaults.sidebarOpen
+      sidebarOpen: typeof parsed.sidebarOpen === 'boolean' ? parsed.sidebarOpen : defaults.sidebarOpen,
+      tocOpen: typeof parsed.tocOpen === 'boolean' ? parsed.tocOpen : defaults.tocOpen
     };
   } catch {
     return defaults;
@@ -178,6 +180,7 @@ export default function App() {
   // View & Filters (persisted preferences)
   const initialPrefs = useMemo(() => loadUiPrefs(safeStorage), [safeStorage]);
   const [sidebarOpen, setSidebarOpen] = useState(initialPrefs.sidebarOpen);
+  const [tocOpen, setTocOpen] = useState(initialPrefs.tocOpen);
   const [viewMode, setViewMode] = useState(initialPrefs.viewMode); // 'visual' | 'split' | 'unified'
   const [visualSubmode, setVisualSubmode] = useState('diff'); // 'diff' | 'clean'
   const [fullContext, setFullContext] = useState(initialPrefs.fullContext);
@@ -195,10 +198,11 @@ export default function App() {
         fullContext,
         ignoreWhitespace,
         includeNonMd,
-        sidebarOpen
+        sidebarOpen,
+        tocOpen
       }));
     } catch {}
-  }, [safeStorage, viewMode, fullContext, ignoreWhitespace, includeNonMd, sidebarOpen]);
+  }, [safeStorage, viewMode, fullContext, ignoreWhitespace, includeNonMd, sidebarOpen, tocOpen]);
 
   const [expandedHunks, setExpandedHunks] = useState(() => new Set());
   const [expandedThreads, setExpandedThreads] = useState(() => new Set());
@@ -1300,6 +1304,7 @@ export default function App() {
       <div className="main-body">
         <Sidebar
           open={sidebarOpen}
+          onToggle={() => setSidebarOpen((v) => !v)}
           files={filteredFiles}
           allFilesCount={comparison ? comparison.files.length : 0}
           reviewedCount={reviewedCount}
@@ -1463,6 +1468,8 @@ export default function App() {
                     baselineOnly={baselineOnly}
                     visualSubmode={visualSubmode}
                     fullContext={fullContext}
+                    tocOpen={tocOpen}
+                    onToggleToc={() => setTocOpen((v) => !v)}
                     fileComments={effectiveFileComments}
                     relocMap={relocMap}
                     expandedHunks={expandedHunks}

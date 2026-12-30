@@ -129,7 +129,17 @@ tr.hunk-sep td {
 }
 
 /* Visual Markdown Diff View */
+.md-visual-layout {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 18px;
+  max-width: 1280px;
+  margin: 0 auto;
+}
 .md-visual-container {
+  flex: 1;
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -137,6 +147,9 @@ tr.hunk-sep td {
   box-shadow: var(--shadow-sm);
   max-width: 980px;
   margin: 0 auto;
+}
+.md-visual-layout.has-toc .md-visual-container {
+  margin: 0;
 }
 .md-block-wrap {
   position: relative;
@@ -430,13 +443,46 @@ ins.md-ins {
 }
 .md-alert-caution .md-alert-title { color: var(--del-text); }
 
-/* Visual Markdown Table of Contents / Outline */
+/* Visual Markdown Table of Contents / Sticky Collapsible Left Column */
 .md-toc-box {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  margin-bottom: 16px;
   overflow: hidden;
+}
+.md-toc-sidebar {
+  position: sticky;
+  top: 0;
+  width: 248px;
+  min-width: 210px;
+  flex-shrink: 0;
+  max-height: calc(100dvh - 190px);
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow-xs);
+}
+.md-toc-rail {
+  position: sticky;
+  top: 0;
+  width: 28px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.14s, color 0.14s;
+}
+.md-toc-rail:hover {
+  background: var(--surface-hover);
+  color: var(--accent);
 }
 .md-toc-header {
   width: 100%;
@@ -444,36 +490,36 @@ ins.md-ins {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 14px;
+  padding: 7px 8px 7px 12px;
   background: var(--surface-2);
   border: none;
-  cursor: pointer;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text);
   text-align: left;
+  flex-shrink: 0;
 }
-.md-toc-header:hover { background: var(--surface-hover); }
 .md-toc-list {
   display: flex;
   flex-direction: column;
-  padding: 6px 8px;
+  padding: 6px;
   gap: 2px;
   border-top: 1px solid var(--border-soft);
-  max-height: 240px;
   overflow-y: auto;
+  flex: 1;
+  min-height: 0;
 }
 .md-toc-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 10px;
+  gap: 6px;
+  padding: 5px 8px;
   border: none;
   background: transparent;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-muted);
   text-align: left;
 }
@@ -482,14 +528,17 @@ ins.md-ins {
   color: var(--text);
 }
 .md-toc-item.lvl-1 { font-weight: 700; color: var(--text); }
-.md-toc-item.lvl-2 { padding-left: 20px; }
-.md-toc-item.lvl-3 { padding-left: 34px; font-size: 12px; }
-.md-toc-item.lvl-4 { padding-left: 48px; font-size: 11.5px; }
+.md-toc-item.lvl-2 { padding-left: 14px; }
+.md-toc-item.lvl-3 { padding-left: 24px; font-size: 11.5px; }
+.md-toc-item.lvl-4 { padding-left: 34px; font-size: 11px; }
 .md-toc-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
+}
+.md-toc-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -513,4 +562,35 @@ ins.md-ins {
 .toc-comment-pill.has-blocker {
   background: var(--cat-blocker-bg);
   color: var(--cat-blocker-fg);
+}
+
+@media (max-width: 960px) {
+  .md-visual-layout.has-toc {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .md-toc-sidebar {
+    position: static;
+    width: 100%;
+    max-height: 220px;
+  }
+  .md-toc-rail {
+    position: static;
+    width: 100%;
+    flex-direction: row;
+    justify-content: center;
+    padding: 6px 12px;
+  }
+  .md-toc-rail .rail-label {
+    writing-mode: horizontal-tb;
+    transform: none;
+  }
+}
+
+@media print {
+  .sidebar-rail,
+  .md-toc-rail,
+  .panel-collapse-btn {
+    display: none !important;
+  }
 }

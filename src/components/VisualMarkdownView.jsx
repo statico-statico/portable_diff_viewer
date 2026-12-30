@@ -244,6 +244,8 @@ export default function VisualMarkdownView({
   baselineOnly,
   visualSubmode,
   fullContext,
+  tocOpen,
+  onToggleToc,
   fileComments,
   relocMap,
   expandedHunks,
@@ -286,7 +288,11 @@ export default function VisualMarkdownView({
     [blocks, fileComments]
   );
 
-  const [tocOpen, setTocOpen] = useState(true);
+  const [localTocOpen, setLocalTocOpen] = useState(true);
+  const isTocOpen = typeof tocOpen === 'boolean' ? tocOpen : localTocOpen;
+  const handleToggleToc = typeof onToggleToc === 'function'
+    ? onToggleToc
+    : () => setLocalTocOpen((v) => !v);
 
   const visibleBlocks = useMemo(
     () => (cleanMode ? blocks.filter((b) => b.status !== 'deleted') : blocks),
@@ -329,30 +335,37 @@ export default function VisualMarkdownView({
     }, 30);
   }
 
+  const hasToc = tocItems.length >= 2;
+
   return (
-    <div className="md-visual-container md-rendered">
-      {tocItems.length >= 2 && (
-        <nav className="md-toc-box" aria-label="Índice del documento">
-          <button
-            type="button"
-            className="md-toc-header"
-            onClick={() => setTocOpen((v) => !v)}
-          >
-            <span>📑 Índice del documento ({tocItems.length} secciones)</span>
-            <span>{tocOpen ? '▾' : '▸'}</span>
-          </button>
-          {tocOpen && (
+    <div className={`md-visual-layout${hasToc ? ' has-toc' : ''}`}>
+      {hasToc && (
+        isTocOpen ? (
+          <nav className="md-toc-box md-toc-sidebar" aria-label="Índice del documento">
+            <div className="md-toc-header">
+              <span>📑 Índice ({tocItems.length})</span>
+              <button
+                type="button"
+                className="panel-collapse-btn"
+                title="Ocultar índice del documento"
+                aria-label="Ocultar índice del documento"
+                onClick={handleToggleToc}
+              >
+                «
+              </button>
+            </div>
             <div className="md-toc-list">
               {tocItems.map((item) => (
                 <button
                   key={item.blockIndex}
                   type="button"
                   className={`md-toc-item lvl-${item.level}`}
+                  title={item.text}
                   onClick={() => jumpToHeading(item.blockIndex)}
                 >
                   <span className="md-toc-label">
                     {item.hasChanges && <span className="toc-change-dot" title="Sección con cambios" />}
-                    <span>{item.text}</span>
+                    <span className="md-toc-text">{item.text}</span>
                   </span>
                   {item.openComments > 0 && (
                     <span className={`toc-comment-pill${item.blockers > 0 ? ' has-blocker' : ''}`}>
@@ -362,10 +375,22 @@ export default function VisualMarkdownView({
                 </button>
               ))}
             </div>
-          )}
-        </nav>
+          </nav>
+        ) : (
+          <button
+            type="button"
+            className="md-toc-box md-toc-rail"
+            title="Mostrar índice del documento"
+            aria-label="Mostrar índice del documento"
+            onClick={handleToggleToc}
+          >
+            <span aria-hidden="true">»</span>
+            <span className="rail-label">Índice ({tocItems.length})</span>
+          </button>
+        )
       )}
 
+      <div className="md-visual-container md-rendered">
       {items.map((it) => {
         if (it.type === 'block') {
           const blk = it.block;
@@ -429,6 +454,7 @@ export default function VisualMarkdownView({
           </div>
         );
       })}
+      </div>
     </div>
   );
 }
