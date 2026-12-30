@@ -294,8 +294,10 @@ test('Seguridad CWE-79: sanitizeUrl y renderInlineMarkdown bloquean XSS y protoc
   for (const raw of blocked) {
     assert.equal(MarkdownVisualDiff.sanitizeUrl(raw), '#');
   }
-  const rendered = MarkdownVisualDiff.renderInlineMarkdown('[Click](\x01javascript:alert(1)) y [Ok](https://example.com)');
-  assert.ok(!rendered.toLowerCase().includes('javascript:'));
+  // markdown-it rejects javascript:/vbscript:/data: during parse (rendering inert plain text)
+  // while protocol-relative URLs like //evil.example/payload are sanitized to '#' by sanitizeUrl().
+  const rendered = MarkdownVisualDiff.renderInlineMarkdown('[Click](\x01javascript:alert(1)) y [Bad](//evil.example/payload) y [Ok](https://example.com)');
+  assert.ok(!/<a\b[^>]*href=["'][^"']*javascript:/i.test(rendered));
   assert.ok(rendered.includes('href="#"'));
   assert.ok(rendered.includes('href="https://example.com"'));
 });
@@ -596,7 +598,7 @@ test('MarkdownVisualDiff 03895bf: inline diff enriquecido, frontmatter YAML, lis
   );
   assert.ok(rich.html.includes('<strong>'));
   assert.ok(rich.html.includes('<del class="md-del">') && rich.html.includes('<ins class="md-ins">'));
-  assert.ok(!rich.html.toLowerCase().includes('javascript:'));
+  assert.ok(!/<a\b[^>]*href=["'][^"']*javascript:/i.test(rich.html));
   assert.ok(!rich.html.includes('<script>'));
   assert.ok(rich.html.includes('href="https://example.com"'));
 
@@ -923,4 +925,227 @@ test('Perf Phase 4: lectura paralela con lazyAssets, progress y extracción de i
   assert.ok(refs.includes('img/diagrama.png'));
   assert.ok(refs.includes('guias/local.png'));
   assert.equal(refs.some((r) => r.includes('example.com')), false);
+});
+
+test('markdown-it paridad CommonMark/GFM (1-9): vallas, math, escapes en tabla, énfasis anidado, listas, HTML crudo, alertas y token.map', () => {
+  // 1. Vallas ~~~ y ```` (4 backticks) conteniendo # no es heading y ``` internos
+  const fenceDoc = [
+    '~~~',
+    '# no es heading',
+    '~~~',
+    '',
+    '````markdown',
+    '# tampoco heading',
+    '```js',
+    'const x = 1;',
+    '```',
+    '````'
+  ].join('\n');
+  const fenceBlocks = MarkdownVisualDiff.parseMarkdownBlocks(fenceDoc);
+  assert.equal(fenceBlocks.length, 2);
+  assert.equal(fenceBlocks[0].type, 'code');
+  assert.equal(fenceBlocks[0].code, '# no es heading');
+  assert.equal(fenceBlocks[1].type, 'code');
+  assert.equal(fenceBlocks[1].info, 'markdown');
+  assert.ok(fenceBlocks[1].code.includes('# tampoco heading'));
+  assert.ok(fenceBlocks[1].code.includes('```js'));
+  assert.ok(!fenceBlocks.some((b) => b.type === 'heading'));
+
+  // 2. Bloques ```math preservando info === 'math' y contenido literal
+  const mathDoc = ['```math', 'E = mc^2', '\\sum_{i=1}^n i = \\frac{n(n+1)}{2}', '```'].join('\n');
+  const mathBlocks = MarkdownVisualDiff.parseMarkdownBlocks(mathDoc);
+  assert.equal(mathBlocks.length, 1);
+  assert.equal(mathBlocks[0].type, 'code');
+  assert.equal(mathBlocks[0].info, 'math');
+  assert.equal(mathBlocks[0].lang, 'math');
+  assert.equal(mathBlocks[0].code, 'E = mc^2\n\\sum_{i=1}^n i = \\frac{n(n+1)}{2}');
+
+  // 3. Tablas GFM con pipe escapado (\|), \\| y \\\|
+  // Comportamiento exacto verificado en markdown-it 15.3.0 (idéntico a markdown-it-py 4.2.0):
+  // escapedSplit() solo comprueba si el carácter inmediatamente anterior a '|' es '\' (no cuenta paridad)
+  // y elimina una única '\'. Por ello:
+  //   - '1\|2'   -> celda '1|2'   -> renderiza '1|2'
+  //   - '3\\|4'  -> celda '3\|4'  -> sigue siendo UNA sola celda y el escape inline renderiza '3|4'
+  //   - '5\\\|6' -> celda '5\\|6' -> sigue siendo UNA sola celda y el escape inline renderiza '5\|6'
+  const tblDoc = [
+    '| Expr | Valor |',
+    '| --- | --- |',
+    '| 1\\|2 | ok |',
+    '| 3\\\\|4 | doble |',
+    '| 5\\\\\\|6 | triple |'
+  ].join('\n');
+  const tblBlocks = MarkdownVisualDiff.parseMarkdownBlocks(tblDoc);
+  assert.equal(tblBlocks.length, 1);
+  assert.equal(tblBlocks[0].type, 'table');
+  assert.deepEqual(tblBlocks[0].header, ['Expr', 'Valor']);
+  assert.deepEqual(tblBlocks[0].rows, [
+    ['1|2', 'ok'],
+    ['3\\|4', 'doble'],
+    ['5\\\\|6', 'triple']
+  ]);
+  const tblRendered = MarkdownVisualDiff.diffMarkdownBlocks('', tblDoc, { baselineOnly: true })[0].html;
+  assert.ok(tblRendered.includes('<td>1|2</td>'));
+  assert.ok(tblRendered.includes('<td>3|4</td>'));
+  assert.ok(tblRendered.includes('<td>5\\|6</td>'));
+
+  // 4. Énfasis anidado (**negrita *cursiva* y `código`**, ~~tachado~~)
+  const emphHtml = MarkdownVisualDiff.renderInlineMarkdown('**negrita *cursiva* y `código`** ~~tachado~~');
+  assert.equal(
+    emphHtml,
+    '<strong>negrita <em>cursiva</em> y <code>código</code></strong> <del>tachado</del>'
+  );
+  const emphDiff = MarkdownVisualDiff.renderInlineWordDiff(
+    '**negrita *cursiva* y `uno`** ~~viejo~~',
+    '**negrita *cursiva* y `dos`** ~~nuevo~~'
+  );
+  assert.ok(emphDiff.html.includes('<strong>') && emphDiff.html.includes('<em>') && emphDiff.html.includes('<code>'));
+  assert.ok(emphDiff.html.includes('<del>') || emphDiff.html.includes('<del class="md-del">'));
+  assert.ok(!emphDiff.html.includes('**'));
+
+  // 5. Listas cortadas por párrafo/tabla y distinto marcador (- seguido de *)
+  const listDoc = [
+    '- uno',
+    '- dos',
+    '',
+    'Párrafo separador',
+    '',
+    '- tres',
+    '',
+    '| A | B |',
+    '| - | - |',
+    '| 1 | 2 |',
+    '',
+    '- cuatro',
+    '* cinco'
+  ].join('\n');
+  const listBlocks = MarkdownVisualDiff.parseMarkdownBlocks(listDoc);
+  assert.deepEqual(
+    listBlocks.map((b) => b.type),
+    ['list', 'paragraph', 'list', 'table', 'list', 'list']
+  );
+  assert.deepEqual(listBlocks[4].items, ['cuatro']);
+  assert.deepEqual(listBlocks[5].items, ['cinco']);
+
+  // 6. HTML crudo escapado y no ejecutado (html: false)
+  const xssDoc = '<script>alert(1)</script>\n\n<img src="x" onerror="alert(2)">';
+  const xssBlocks = MarkdownVisualDiff.diffMarkdownBlocks('', xssDoc, { baselineOnly: true });
+  assert.equal(xssBlocks.length, 2);
+  assert.ok(!xssBlocks[0].html.includes('<script>'));
+  assert.ok(xssBlocks[0].html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(!xssBlocks[1].html.includes('<img '));
+  assert.ok(xssBlocks[1].html.includes('&lt;img '));
+
+  // 7. Comentario HTML escapado/inerte sin romper el AST ni contaminar encabezados
+  const cmtDoc = '<!-- vcx:recorte-inicio -->\n\n# Encabezado limpio\n\n<!-- vcx:recorte-fin -->';
+  const cmtBlocks = MarkdownVisualDiff.diffMarkdownBlocks('', cmtDoc, { baselineOnly: true });
+  assert.equal(cmtBlocks.length, 3);
+  assert.ok(cmtBlocks[0].html.includes('&lt;!-- vcx:recorte-inicio --&gt;'));
+  assert.equal(cmtBlocks[1].type, 'heading');
+  assert.equal(cmtBlocks[1].text, 'Encabezado limpio');
+  assert.ok(cmtBlocks[2].html.includes('&lt;!-- vcx:recorte-fin --&gt;'));
+  const toc = MarkdownVisualDiff.extractToc(cmtBlocks, {}, () => false);
+  assert.equal(toc.length, 1);
+  assert.equal(toc[0].text, 'Encabezado limpio');
+
+  // 8. Alertas [!NOTE]..[!CAUTION] aplicadas tras el parseo de blockquote
+  const allAlertsDoc = [
+    '> [!NOTE]\n> n1',
+    '',
+    '> [!TIP]\n> t1',
+    '',
+    '> [!IMPORTANT]\n> i1',
+    '',
+    '> [!WARNING]\n> w1',
+    '',
+    '> [!CAUTION]\n> c1',
+    '',
+    '> ```\n> [!NOTE]\n> ```'
+  ].join('\n');
+  const alertBlocks = MarkdownVisualDiff.diffMarkdownBlocks('', allAlertsDoc, { baselineOnly: true });
+  assert.deepEqual(
+    alertBlocks.slice(0, 5).map((b) => b.type),
+    ['alert', 'alert', 'alert', 'alert', 'alert']
+  );
+  assert.ok(alertBlocks[0].html.includes('md-alert-note'));
+  assert.ok(alertBlocks[1].html.includes('md-alert-tip'));
+  assert.ok(alertBlocks[2].html.includes('md-alert-important'));
+  assert.ok(alertBlocks[3].html.includes('md-alert-warning'));
+  assert.ok(alertBlocks[4].html.includes('md-alert-caution'));
+  // Un marcador dentro de una valla de código dentro de blockquote NO es una alerta
+  assert.equal(alertBlocks[5].type, 'blockquote');
+
+  // 9. Mapeo de líneas 1-based (startLine / endLine) con frontmatter YAML delante
+  const mappedDoc = [
+    '---',            // L1
+    'title: Prueba',  // L2
+    'version: 2',     // L3
+    '---',            // L4
+    '',               // L5
+    '# Título',       // L6
+    '',               // L7
+    'Línea A',        // L8
+    'Línea B',        // L9
+    '',               // L10
+    '```math',        // L11
+    'a + b = c',      // L12
+    '```'             // L13
+  ].join('\n');
+  const mappedBlocks = MarkdownVisualDiff.parseMarkdownBlocks(mappedDoc);
+  assert.equal(mappedBlocks.length, 4);
+  assert.equal(mappedBlocks[0].type, 'frontmatter');
+  assert.equal(mappedBlocks[0].startLine, 1);
+  assert.equal(mappedBlocks[0].endLine, 4);
+  assert.equal(mappedBlocks[1].type, 'heading');
+  assert.equal(mappedBlocks[1].startLine, 6);
+  assert.equal(mappedBlocks[1].endLine, 6);
+  assert.equal(mappedBlocks[2].type, 'paragraph');
+  assert.equal(mappedBlocks[2].startLine, 8);
+  assert.equal(mappedBlocks[2].endLine, 9);
+  assert.equal(mappedBlocks[3].type, 'code');
+  assert.equal(mappedBlocks[3].startLine, 11);
+  assert.equal(mappedBlocks[3].endLine, 13);
+});
+
+test('Opción B: etiquetas <img> seguras se reconstruyen con resolveImageSrc manteniendo html: false', () => {
+  const ctx = {
+    docPath: 'guias/guia.md',
+    afterAssets: { 'img/flujo.png': 'data:image/png;base64,AAA=' }
+  };
+
+  // Safe <img> tag resolves Data URL and preserves allowlisted width
+  const safeHtml = MarkdownVisualDiff.renderInlineMarkdown(
+    '<img src="../img/flujo.png" alt="Diagrama" width="420">',
+    ctx
+  );
+  assert.ok(safeHtml.includes('<span class="md-img-wrap">'));
+  assert.ok(safeHtml.includes('src="data:image/png;base64,AAA="'));
+  assert.ok(safeHtml.includes('alt="Diagrama"'));
+  assert.ok(safeHtml.includes('width="420"'));
+  assert.ok(safeHtml.includes('data-img-path="img/flujo.png"'));
+
+  // Self-closing safe <img> tag
+  const selfClosing = MarkdownVisualDiff.renderInlineMarkdown(
+    '<img src="../img/flujo.png" width="300"/>',
+    ctx
+  );
+  assert.ok(selfClosing.includes('width="300"'));
+  assert.ok(selfClosing.includes('src="data:image/png;base64,AAA="'));
+
+  // Event handlers (onerror / ONLOAD) stay fully escaped as inert text
+  const onErr = MarkdownVisualDiff.renderInlineMarkdown('<img src="x" onerror="alert(1)">', ctx);
+  assert.ok(!onErr.includes('<img '));
+  assert.ok(onErr.includes('&lt;img '));
+  const onLoad = MarkdownVisualDiff.renderInlineMarkdown('<img src="../img/flujo.png" ONLOAD="alert(2)">', ctx);
+  assert.ok(!onLoad.includes('<img '));
+  assert.ok(onLoad.includes('&lt;img '));
+
+  // Dangerous schemes never produce an <img> tag
+  const jsImg = MarkdownVisualDiff.renderInlineMarkdown('<img src="javascript:alert(1)" alt="bad">', ctx);
+  assert.ok(!jsImg.includes('<img '));
+  assert.ok(jsImg.includes('md-img-missing'));
+
+  // Code spans never render <img> tags
+  const codeImg = MarkdownVisualDiff.renderInlineMarkdown('`<img src="../img/flujo.png" width="420">`', ctx);
+  assert.ok(!codeImg.includes('<img '));
+  assert.ok(codeImg.includes('<code>&lt;img '));
 });

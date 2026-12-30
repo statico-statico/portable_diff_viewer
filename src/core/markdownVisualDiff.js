@@ -3,6 +3,7 @@
  * ======================================================================== */
 
 import { DiffEngine } from './diffEngine.js';
+import { normalizeTokenMap, parseInlineTokens, parseMarkdownTokens } from './markdownAst.js';
 
 const ALERT_TYPES = {
   note: { label: 'Nota', icon: 'ℹ️' },
@@ -44,15 +45,6 @@ function sanitizeUrl(url) {
     return escapeHtml(cleaned);
   }
   return '#';
-}
-
-function unescapeHtml(str) {
-  return String(str == null ? '' : str)
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
 }
 
 function resolveRelativeAssetPath(docPath, rawSrc) {
@@ -168,81 +160,200 @@ function hasChangedImageAsset(rawText, renderCtx) {
   return false;
 }
 
-function renderInlineMarkdown(rawText, renderCtx) {
-  let escaped = escapeHtml(rawText);
-  const codeSlots = [];
-  escaped = escaped.replace(/`([^`]+)`/g, (_, code) => {
-    const token = `\u0001CODE${codeSlots.length}\u0002`;
-    codeSlots.push(`<code>${code}</code>`);
-    return token;
-  });
-  const imgSlots = [];
-  escaped = escaped.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, rawAlt, rawInner) => {
-    const inner = unescapeHtml(rawInner).trim();
-    const m = inner.match(/^<([^>]+)>(?:\s+(?:"(.*)"|'(.*)'))?$/) ||
-      inner.match(/^([^\s]+)(?:\s+(?:"(.*)"|'(.*)'))?$/);
-    if (!m) return `![${rawAlt}](${rawInner})`;
-    const url = m[1] || '';
-    const title = m[2] != null ? m[2] : (m[3] || '');
-    const token = `\u0001IMG${imgSlots.length}\u0002`;
-    imgSlots.push(buildImageTagHtml(url, unescapeHtml(rawAlt), title, '', '', renderCtx));
-    return token;
-  });
-  escaped = escaped.replace(/&lt;img\s+((?:(?!&gt;).)+?)\/?&gt;/gi, (fullMatch, attrEsc) => {
-    const attrRaw = unescapeHtml(attrEsc);
-    function getAttr(name) {
-      const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i');
-      const am = attrRaw.match(re);
-      return am ? (am[1] != null ? am[1] : (am[2] != null ? am[2] : (am[3] || ''))) : '';
+function extractInlinePlainText(children) {
+  if (!children || children.length === 0) return '';
+  let out = '';
+  for (let i = 0; i < children.length; i++) {
+    const tok = children[i];
+    if (tok.type === 'text' || tok.type === 'code_inline' || tok.type === 'html_inline') {
+      out += tok.content;
+    } else if (tok.type === 'softbreak' || tok.type === 'hardbreak') {
+      out += ' ';
+    } else if (tok.type === 'image') {
+      out += extractInlinePlainText(tok.children || []);
     }
-    const srcVal = getAttr('src');
-    if (!srcVal) return fullMatch;
-    const token = `\u0001IMG${imgSlots.length}\u0002`;
-    imgSlots.push(buildImageTagHtml(srcVal, getAttr('alt'), getAttr('title'), getAttr('width'), getAttr('height'), renderCtx));
-    return token;
-  });
-  const linkSlots = [];
-  escaped = escaped.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
-    const safeHref = sanitizeUrl(unescapeHtml(url));
-    const token = `\u0001LNK${linkSlots.length}\u0002`;
-    linkSlots.push(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`);
-    return token;
-  });
-  escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  escaped = escaped.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  escaped = escaped.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+  }
+  return out;
+}
 
-  escaped = escaped.replace(/\u0001LNK(\d+)\u0002/g, (_, idx) => linkSlots[Number(idx)] || '');
-  escaped = escaped.replace(/\u0001IMG(\d+)\u0002/g, (_, idx) => imgSlots[Number(idx)] || '');
-  escaped = escaped.replace(/\u0001CODE(\d+)\u0002/g, (_, idx) => codeSlots[Number(idx)] || '');
-  return escaped;
+function tryRenderSafeImgTag(attrRaw, renderCtx) {
+  const cleanAttr = String(attrRaw || '').replace(/\/\s*$/, '');
+  const attrs = Object.create(null);
+  const attrRe = /\b([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = attrRe.exec(cleanAttr)) !== null) {
+    const name = m[1].toLowerCase();
+    // Reject any tag carrying inline event handlers (onerror, onload, etc.) so it stays escaped as inert text.
+    if (name.startsWith('on')) return null;
+    attrs[name] = m[2] != null ? m[2] : (m[3] != null ? m[3] : (m[4] || ''));
+  }
+  if (!attrs.src) return null;
+  return buildImageTagHtml(attrs.src, attrs.alt || '', attrs.title || '', attrs.width || '', attrs.height || '', renderCtx);
+}
+
+function renderTextWithSafeImages(text, renderCtx) {
+  const raw = String(text == null ? '' : text);
+  if (raw.indexOf('<') === -1) return escapeHtml(raw);
+  const imgRe = /<img\s+((?:"[^"]*"|'[^']*'|[^'">])+?)>/gi;
+  let last = 0;
+  let out = '';
+  let m;
+  while ((m = imgRe.exec(raw)) !== null) {
+    if (m.index > last) out += escapeHtml(raw.slice(last, m.index));
+    const renderedImg = tryRenderSafeImgTag(m[1], renderCtx);
+    out += renderedImg != null ? renderedImg : escapeHtml(m[0]);
+    last = imgRe.lastIndex;
+  }
+  if (last === 0) return escapeHtml(raw);
+  if (last < raw.length) out += escapeHtml(raw.slice(last));
+  return out;
+}
+
+function renderInlineTokens(children, renderCtx) {
+  if (!children || children.length === 0) return '';
+  const out = [];
+  for (let i = 0; i < children.length; i++) {
+    const tok = children[i];
+    switch (tok.type) {
+      case 'text':
+        out.push(renderTextWithSafeImages(tok.content, renderCtx));
+        break;
+      case 'code_inline':
+        out.push(`<code>${escapeHtml(tok.content)}</code>`);
+        break;
+      case 'softbreak':
+        out.push(' ');
+        break;
+      case 'hardbreak':
+        out.push('<br>');
+        break;
+      case 'strong_open':
+        out.push('<strong>');
+        break;
+      case 'strong_close':
+        out.push('</strong>');
+        break;
+      case 'em_open':
+        out.push('<em>');
+        break;
+      case 'em_close':
+        out.push('</em>');
+        break;
+      case 's_open':
+        out.push('<del>');
+        break;
+      case 's_close':
+        out.push('</del>');
+        break;
+      case 'link_open': {
+        const safeHref = sanitizeUrl(tok.attrGet('href') || '');
+        out.push(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">`);
+        break;
+      }
+      case 'link_close':
+        out.push('</a>');
+        break;
+      case 'image': {
+        const src = tok.attrGet('src') || '';
+        const title = tok.attrGet('title') || '';
+        const alt = extractInlinePlainText(tok.children || []);
+        out.push(buildImageTagHtml(src, alt, title, '', '', renderCtx));
+        break;
+      }
+      case 'html_inline':
+      default:
+        out.push(escapeHtml(tok.content));
+        break;
+    }
+  }
+  return out.join('');
+}
+
+function renderInlineMarkdown(rawText, renderCtx) {
+  return renderInlineTokens(parseInlineTokens(rawText), renderCtx);
+}
+
+function cloneStyle(style) {
+  if (!style) return null;
+  if (!style.bold && !style.italic && !style.strike && !style.code && !style.href) return null;
+  return {
+    bold: !!style.bold,
+    italic: !!style.italic,
+    strike: !!style.strike,
+    code: !!style.code,
+    href: style.href || ''
+  };
+}
+
+function styleKeyOf(style) {
+  if (!style) return '';
+  return `${style.bold ? 'b' : ''}${style.italic ? 'i' : ''}${style.strike ? 's' : ''}${style.code ? 'c' : ''}${style.href ? `|a:${style.href}` : ''}`;
 }
 
 function parseInlineRuns(rawText) {
-  const s = String(rawText == null ? '' : rawText);
+  const children = parseInlineTokens(rawText);
   const runs = [];
-  const re = /`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*/g;
-  let last = 0;
-  let m;
-  while ((m = re.exec(s)) !== null) {
-    if (m.index > last) {
-      runs.push({ text: s.slice(last, m.index), style: null });
-    }
-    if (m[1] != null) {
-      runs.push({ text: m[1], style: { code: true } });
-    } else if (m[2] != null) {
-      runs.push({ text: m[2], style: { href: sanitizeUrl(m[3]) } });
-    } else if (m[4] != null) {
-      runs.push({ text: m[4], style: { bold: true } });
-    } else if (m[5] != null) {
-      runs.push({ text: m[5], style: { strike: true } });
-    } else if (m[6] != null) {
-      runs.push({ text: m[6], style: { italic: true } });
-    }
-    last = re.lastIndex;
+  const stack = [];
+
+  function currentStyle() {
+    return stack.length > 0 ? stack[stack.length - 1] : null;
   }
-  if (last < s.length) {
-    runs.push({ text: s.slice(last), style: null });
+
+  function pushStyle(patch) {
+    const base = currentStyle() || {};
+    stack.push(cloneStyle(Object.assign({}, base, patch)));
+  }
+
+  for (let i = 0; i < children.length; i++) {
+    const tok = children[i];
+    switch (tok.type) {
+      case 'strong_open':
+        pushStyle({ bold: true });
+        break;
+      case 'strong_close':
+        stack.pop();
+        break;
+      case 'em_open':
+        pushStyle({ italic: true });
+        break;
+      case 'em_close':
+        stack.pop();
+        break;
+      case 's_open':
+        pushStyle({ strike: true });
+        break;
+      case 's_close':
+        stack.pop();
+        break;
+      case 'link_open':
+        pushStyle({ href: sanitizeUrl(tok.attrGet('href') || '') });
+        break;
+      case 'link_close':
+        stack.pop();
+        break;
+      case 'code_inline':
+        if (tok.content) {
+          const base = currentStyle() || {};
+          runs.push({ text: tok.content, style: cloneStyle(Object.assign({}, base, { code: true })) });
+        }
+        break;
+      case 'softbreak':
+      case 'hardbreak':
+        runs.push({ text: ' ', style: cloneStyle(currentStyle()) });
+        break;
+      case 'image': {
+        const alt = extractInlinePlainText(tok.children || []);
+        if (alt) runs.push({ text: alt, style: cloneStyle(currentStyle()) });
+        break;
+      }
+      case 'text':
+      case 'html_inline':
+      default:
+        if (tok.content) {
+          runs.push({ text: tok.content, style: cloneStyle(currentStyle()) });
+        }
+        break;
+    }
   }
   return runs;
 }
@@ -252,9 +363,7 @@ function tokensFromInlineRuns(runs) {
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i];
     const words = DiffEngine.tokenizeWords(r.text);
-    const styleKey = r.style
-      ? (r.style.code ? 'c' : r.style.bold ? 'b' : r.style.italic ? 'i' : r.style.strike ? 's' : `a:${r.style.href}`)
-      : '';
+    const styleKey = styleKeyOf(r.style);
     for (let w = 0; w < words.length; w++) {
       tokens.push({ word: words[w], style: r.style, styleKey });
     }
@@ -264,12 +373,13 @@ function tokensFromInlineRuns(runs) {
 
 function wrapStyledText(escapedText, style) {
   if (!style) return escapedText;
-  if (style.code) return `<code>${escapedText}</code>`;
-  if (style.bold) return `<strong>${escapedText}</strong>`;
-  if (style.italic) return `<em>${escapedText}</em>`;
-  if (style.strike) return `<del>${escapedText}</del>`;
-  if (style.href) return `<a href="${style.href}" target="_blank" rel="noopener noreferrer">${escapedText}</a>`;
-  return escapedText;
+  let out = escapedText;
+  if (style.code) out = `<code>${out}</code>`;
+  if (style.strike) out = `<del>${out}</del>`;
+  if (style.italic) out = `<em>${out}</em>`;
+  if (style.bold) out = `<strong>${out}</strong>`;
+  if (style.href) out = `<a href="${style.href}" target="_blank" rel="noopener noreferrer">${out}</a>`;
+  return out;
 }
 
 function renderStyledTokens(tokens) {
@@ -338,17 +448,6 @@ function renderInlineWordDiff(oldRaw, newRaw) {
   return { html: out.join(''), similarity: wd.similarity };
 }
 
-function isTableSeparator(line) {
-  return /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(line);
-}
-
-function parseTableRow(line) {
-  let trimmed = line.trim();
-  if (trimmed.charAt(0) === '|') trimmed = trimmed.slice(1);
-  if (trimmed.charAt(trimmed.length - 1) === '|') trimmed = trimmed.slice(0, -1);
-  return trimmed.split('|').map((c) => c.trim());
-}
-
 function parseFrontmatterFields(fmLines) {
   const fields = [];
   for (let i = 0; i < fmLines.length; i++) {
@@ -365,12 +464,163 @@ function parseFrontmatterFields(fmLines) {
   return fields;
 }
 
+function sliceRawFromMap(bodyLines, map) {
+  if (!Array.isArray(map) || map.length < 2) return '';
+  const start = Math.max(0, map[0]);
+  let end = Math.min(bodyLines.length, map[1]);
+  while (end > start && !bodyLines[end - 1].trim()) {
+    end--;
+  }
+  return bodyLines.slice(start, end).join('\n');
+}
+
+function findMatchingClose(tokens, openIdx, openType, closeType) {
+  let depth = 1;
+  for (let i = openIdx + 1; i < tokens.length; i++) {
+    if (tokens[i].type === openType) depth++;
+    else if (tokens[i].type === closeType) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return tokens.length - 1;
+}
+
+function parseTableFromTokens(tokens, openIdx, closeIdx) {
+  // Note: markdown-it's escapedSplit only checks if the immediately preceding char is '\',
+  // stripping one backslash before '|': '\|' -> '|', '\\|' -> '\|' (single cell, renders '|'),
+  // and '\\\|' -> '\\|' (single cell, renders '\|'), matching markdown-it-py 4.2.0.
+  const header = [];
+  const rows = [];
+  let inHead = false;
+  let currentRow = null;
+  let currentCell = null;
+
+  for (let i = openIdx + 1; i < closeIdx; i++) {
+    const tok = tokens[i];
+    if (tok.type === 'thead_open') inHead = true;
+    else if (tok.type === 'thead_close') inHead = false;
+    else if (tok.type === 'tr_open') currentRow = [];
+    else if (tok.type === 'tr_close') {
+      if (currentRow) {
+        if (inHead && header.length === 0) header.push(...currentRow);
+        else rows.push(currentRow);
+      }
+      currentRow = null;
+    } else if (tok.type === 'th_open' || tok.type === 'td_open') {
+      currentCell = '';
+    } else if (tok.type === 'th_close' || tok.type === 'td_close') {
+      if (currentRow) currentRow.push(currentCell);
+      currentCell = null;
+    } else if (tok.type === 'inline' && currentCell !== null) {
+      currentCell = tok.content;
+    }
+  }
+
+  return { header, rows };
+}
+
+function collectTextFromTokens(tokens, startIdx, endIdx) {
+  const parts = [];
+  for (let i = startIdx; i < endIdx; i++) {
+    const tok = tokens[i];
+    if (tok.type === 'inline' && tok.content) {
+      parts.push(tok.content);
+    } else if ((tok.type === 'fence' || tok.type === 'code_block') && tok.content) {
+      parts.push(tok.content.endsWith('\n') ? tok.content.slice(0, -1) : tok.content);
+    }
+  }
+  return parts.join('\n').trim();
+}
+
+function parseBlockquoteFromTokens(tokens, openIdx, closeIdx, raw, startLine, endLine) {
+  const firstInner = tokens[openIdx + 1];
+  const secondInner = tokens[openIdx + 2];
+
+  // Detect corporate alerts strictly on parsed blockquote AST tokens (not via pre-parse regex),
+  // so markers inside fenced code blocks or nested non-paragraph nodes are never misinterpreted.
+  if (
+    firstInner && firstInner.type === 'paragraph_open' &&
+    secondInner && secondInner.type === 'inline'
+  ) {
+    const alertMatch = secondInner.content.match(
+      /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\n|[ \t]+|$)([\s\S]*)$/i
+    );
+    if (alertMatch) {
+      const alertKind = alertMatch[1].toLowerCase();
+      const parts = [];
+      if (alertMatch[2]) parts.push(alertMatch[2]);
+      const restStart = openIdx + 4; // skip paragraph_open, inline, paragraph_close
+      if (restStart < closeIdx) {
+        const rest = collectTextFromTokens(tokens, restStart, closeIdx);
+        if (rest) parts.push(rest);
+      }
+      return {
+        type: 'alert',
+        alertKind,
+        text: parts.join('\n').trim(),
+        raw,
+        startLine,
+        endLine
+      };
+    }
+  }
+
+  return {
+    type: 'blockquote',
+    text: collectTextFromTokens(tokens, openIdx + 1, closeIdx),
+    raw,
+    startLine,
+    endLine
+  };
+}
+
+function collectListItems(tokens, openIdx, closeIdx, depth, ordered, outItems, outMeta) {
+  let i = openIdx + 1;
+  while (i < closeIdx) {
+    const tok = tokens[i];
+    if (tok.type === 'list_item_open') {
+      const itemClose = findMatchingClose(tokens, i, 'list_item_open', 'list_item_close');
+      const textParts = [];
+      const nestedLists = [];
+      let j = i + 1;
+      while (j < itemClose) {
+        const inner = tokens[j];
+        if (inner.type === 'bullet_list_open' || inner.type === 'ordered_list_open') {
+          const closeType = inner.type === 'ordered_list_open' ? 'ordered_list_close' : 'bullet_list_close';
+          const nClose = findMatchingClose(tokens, j, inner.type, closeType);
+          nestedLists.push({ openIdx: j, closeIdx: nClose, ordered: inner.type === 'ordered_list_open' });
+          j = nClose + 1;
+          continue;
+        }
+        if (inner.type === 'inline' && inner.content) {
+          textParts.push(inner.content.replace(/\n/g, ' '));
+        } else if ((inner.type === 'fence' || inner.type === 'code_block') && inner.content) {
+          const c = inner.content.endsWith('\n') ? inner.content.slice(0, -1) : inner.content;
+          textParts.push(c);
+        }
+        j++;
+      }
+      const itemText = textParts.join(' ').trim();
+      outItems.push(itemText);
+      outMeta.push({ indent: depth * 2, ordered, text: itemText });
+      for (let nl = 0; nl < nestedLists.length; nl++) {
+        const sub = nestedLists[nl];
+        collectListItems(tokens, sub.openIdx, sub.closeIdx, depth + 1, sub.ordered, outItems, outMeta);
+      }
+      i = itemClose + 1;
+      continue;
+    }
+    i++;
+  }
+}
+
 function parseMarkdownBlocks(md) {
   const norm = DiffEngine.normalizeLineEndings(md);
   if (!norm.trim()) return [];
   const lines = norm.split('\n');
   const blocks = [];
-  let i = 0;
+  let lineOffset = 0;
 
   // YAML Frontmatter (only at start of document)
   if (lines.length >= 3 && lines[0].trim() === '---') {
@@ -394,187 +644,136 @@ function parseMarkdownBlocks(md) {
         startLine: 1,
         endLine: fmEnd + 1
       });
-      i = fmEnd + 1;
+      lineOffset = fmEnd + 1;
     }
   }
 
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-    const startLine = i + 1;
+  const bodyLines = lines.slice(lineOffset);
+  const body = bodyLines.join('\n');
+  if (!body.trim()) return blocks;
 
-    const fenceMatch = line.match(/^\s*```(.*)$/);
-    if (fenceMatch) {
-      const lang = fenceMatch[1].trim();
-      const codeLines = [];
-      i++;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
-        codeLines.push(lines[i]);
-        i++;
-      }
-      if (i < lines.length) i++;
-      blocks.push({
-        type: 'code',
-        lang,
-        code: codeLines.join('\n'),
-        raw: '```' + lang + '\n' + codeLines.join('\n') + '\n```',
-        startLine,
-        endLine: i
-      });
-      continue;
-    }
+  const tokens = parseMarkdownTokens(body);
+  let i = 0;
 
-    const headMatch = line.match(/^(#{1,6})\s+(.*)$/);
-    if (headMatch) {
-      i++;
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    const { startLine, endLine } = normalizeTokenMap(tok.map, lineOffset);
+    const raw = sliceRawFromMap(bodyLines, tok.map);
+
+    if (tok.type === 'heading_open') {
+      const closeIdx = findMatchingClose(tokens, i, 'heading_open', 'heading_close');
+      const inlineTok = tokens[i + 1];
+      const level = Number(String(tok.tag || 'h1').slice(1)) || 1;
       blocks.push({
         type: 'heading',
-        level: headMatch[1].length,
-        text: headMatch[2],
-        raw: line,
+        level: Math.min(6, Math.max(1, level)),
+        text: inlineTok && inlineTok.type === 'inline' ? inlineTok.content : '',
+        raw,
         startLine,
-        endLine: i
+        endLine
       });
+      i = closeIdx + 1;
       continue;
     }
 
-    if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) {
+    if (tok.type === 'paragraph_open') {
+      const closeIdx = findMatchingClose(tokens, i, 'paragraph_open', 'paragraph_close');
+      const inlineTok = tokens[i + 1];
+      blocks.push({
+        type: 'paragraph',
+        text: inlineTok && inlineTok.type === 'inline' ? inlineTok.content : '',
+        raw,
+        startLine,
+        endLine
+      });
+      i = closeIdx + 1;
+      continue;
+    }
+
+    if (tok.type === 'fence' || tok.type === 'code_block') {
+      const info = tok.type === 'fence' ? String(tok.info || '').trim() : '';
+      const content = String(tok.content || '');
+      const code = content.endsWith('\n') ? content.slice(0, -1) : content;
+      blocks.push({
+        type: 'code',
+        lang: info,
+        info,
+        code,
+        raw: raw || code,
+        startLine,
+        endLine
+      });
       i++;
-      blocks.push({ type: 'hr', raw: line, startLine, endLine: i });
       continue;
     }
 
-    if (line.indexOf('|') !== -1 && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
-      const header = parseTableRow(line);
-      const rawTableLines = [line, lines[i + 1]];
-      i += 2;
-      const bodyRows = [];
-      while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') !== -1) {
-        bodyRows.push(parseTableRow(lines[i]));
-        rawTableLines.push(lines[i]);
-        i++;
-      }
+    if (tok.type === 'hr') {
+      blocks.push({
+        type: 'hr',
+        raw: raw || tok.markup || '---',
+        startLine,
+        endLine
+      });
+      i++;
+      continue;
+    }
+
+    if (tok.type === 'table_open') {
+      const closeIdx = findMatchingClose(tokens, i, 'table_open', 'table_close');
+      const { header, rows } = parseTableFromTokens(tokens, i, closeIdx);
       blocks.push({
         type: 'table',
         header,
-        rows: bodyRows,
-        raw: rawTableLines.join('\n'),
+        rows,
+        raw,
         startLine,
-        endLine: i
+        endLine
       });
+      i = closeIdx + 1;
       continue;
     }
 
-    if (/^\s*>/.test(line)) {
-      const qLines = [];
-      const qRaw = [];
-      while (i < lines.length && /^\s*>/.test(lines[i])) {
-        qRaw.push(lines[i]);
-        qLines.push(lines[i].replace(/^\s*>\s?/, ''));
-        i++;
-      }
-      const alertMatch = qLines.length > 0
-        ? qLines[0].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i)
-        : null;
-      if (alertMatch) {
-        const alertKind = alertMatch[1].toLowerCase();
-        const rest = [];
-        if (alertMatch[2]) rest.push(alertMatch[2]);
-        for (let ai = 1; ai < qLines.length; ai++) rest.push(qLines[ai]);
-        blocks.push({
-          type: 'alert',
-          alertKind,
-          text: rest.join(' ').trim(),
-          raw: qRaw.join('\n'),
-          startLine,
-          endLine: i
-        });
-      } else {
-        blocks.push({
-          type: 'blockquote',
-          text: qLines.join(' '),
-          raw: qRaw.join('\n'),
-          startLine,
-          endLine: i
-        });
-      }
+    if (tok.type === 'blockquote_open') {
+      const closeIdx = findMatchingClose(tokens, i, 'blockquote_open', 'blockquote_close');
+      blocks.push(parseBlockquoteFromTokens(tokens, i, closeIdx, raw, startLine, endLine));
+      i = closeIdx + 1;
       continue;
     }
 
-    const listMatch = line.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
-    if (listMatch) {
-      const ordered = /^\d+\./.test(listMatch[2]);
+    if (tok.type === 'bullet_list_open' || tok.type === 'ordered_list_open') {
+      const ordered = tok.type === 'ordered_list_open';
+      const closeType = ordered ? 'ordered_list_close' : 'bullet_list_close';
+      const closeIdx = findMatchingClose(tokens, i, tok.type, closeType);
       const items = [];
       const itemMeta = [];
-      const listRaw = [];
-      while (i < lines.length) {
-        const curLn = lines[i];
-        const lm = curLn.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
-        if (lm) {
-          const indent = lm[1].replace(/\t/g, '  ').length;
-          const itemOrd = /^\d+\./.test(lm[2]);
-          listRaw.push(curLn);
-          items.push(lm[3]);
-          itemMeta.push({ indent, ordered: itemOrd, text: lm[3] });
-          i++;
-          continue;
-        }
-        if (
-          curLn.trim() &&
-          /^\s{2,}\S/.test(curLn) &&
-          itemMeta.length > 0 &&
-          !/^\s*```/.test(curLn) &&
-          !/^\s*>/.test(curLn)
-        ) {
-          const cont = curLn.trim();
-          listRaw.push(curLn);
-          items[items.length - 1] += ` ${cont}`;
-          itemMeta[itemMeta.length - 1].text += ` ${cont}`;
-          i++;
-          continue;
-        }
-        break;
-      }
+      collectListItems(tokens, i, closeIdx, 0, ordered, items, itemMeta);
       blocks.push({
         type: 'list',
         ordered,
         items,
         itemMeta,
-        raw: listRaw.join('\n'),
+        raw,
         startLine,
-        endLine: i
+        endLine
       });
+      i = closeIdx + 1;
       continue;
     }
 
-    const pLines = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^\s*```/.test(lines[i]) &&
-      !/^#{1,6}\s+/.test(lines[i]) &&
-      !/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(lines[i]) &&
-      !/^\s*>/.test(lines[i]) &&
-      !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]) &&
-      !(lines[i].indexOf('|') !== -1 && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
-    ) {
-      pLines.push(lines[i]);
+    if (tok.type === 'html_block') {
+      const content = String(tok.content || '').replace(/\n$/, '');
+      blocks.push({
+        type: 'paragraph',
+        text: content,
+        raw: raw || content,
+        startLine,
+        endLine
+      });
       i++;
+      continue;
     }
-    if (pLines.length === 0) {
-      pLines.push(lines[i]);
-      i++;
-    }
-    blocks.push({
-      type: 'paragraph',
-      text: pLines.join(' '),
-      raw: pLines.join('\n'),
-      startLine,
-      endLine: i
-    });
+
+    i++;
   }
 
   return blocks;
